@@ -1,12 +1,23 @@
 local Theme = use("theme")
 local Env = use("env")
+local Safe = use("safe")
+local Level = use("level")
+local Fit = use("fit")
 
 local Scope = {}
 Scope.__index = Scope
 
 local family = "rbxasset://fonts/families/TitilliumWeb.json"
-Scope.Regular = Font.new(family)
-Scope.Bold = Font.new(family, Enum.FontWeight.Bold)
+pcall(function()
+    Scope.Regular = Font.new(family)
+    Scope.Bold = Font.new(family, Enum.FontWeight.Bold)
+end)
+
+function Scope.Face(object, bold)
+    if not Scope.Regular or not Safe.Put(object, "FontFace", bold and Scope.Bold or Scope.Regular) then
+        Safe.Put(object, "Font", Enum.Font.TitilliumWeb)
+    end
+end
 
 local base = {
     Frame = { BorderSizePixel = 0 },
@@ -62,7 +73,10 @@ function Scope:Remove(thing)
 end
 
 function Scope:Connect(signal, handler)
-    return self:Add(signal:Connect(handler))
+    return self:Add(signal:Connect(Level.Home and function(...)
+        Level.Raise()
+        handler(...)
+    end or handler))
 end
 
 function Scope.Drop(thing)
@@ -72,7 +86,7 @@ function Scope.Drop(thing)
     elseif kind == "RBXScriptConnection" then
         thing:Disconnect()
     elseif kind == "function" then
-        local ok, problem = pcall(thing)
+        local ok, problem = Level.Call(thing)
         if not ok then
             warn("Emberpine cleanup: " .. tostring(problem))
         end
@@ -129,39 +143,46 @@ end
 function Scope:Repaint(entry, property, role)
     if entry[2][property] ~= role then
         entry[2][property] = role
-        entry[1][property] = Theme.Colors[role]
+        Safe.Put(entry[1], property, Theme.Colors[role])
     end
 end
 
 function Scope:Make(class, props, parent)
-    local object = Instance.new(class)
-    local start = base[class]
-    if start then
-        for property, value in start do
-            object[property] = value
-        end
+    local object = Safe.New(class)
+    if base[class] then
+        Safe.Fill(object, base[class])
     end
-    if class == "TextLabel" or class == "TextButton" or class == "TextBox" then
-        object.FontFace = props.Bold and Scope.Bold or Scope.Regular
+    local text = class == "TextLabel" or class == "TextButton" or class == "TextBox"
+    if text then
+        Scope.Face(object, props.Bold)
     end
+    local plain = {}
     for property, value in props do
         if property == "Corner" then
-            local corner = Instance.new("UICorner")
-            corner.CornerRadius = UDim.new(0, value)
+            local corner = Safe.New("UICorner")
+            Safe.Put(corner, "CornerRadius", UDim.new(0, value))
             corner.Parent = object
         elseif property == "Pad" then
-            local pad = Instance.new("UIPadding")
-            pad.PaddingTop, pad.PaddingRight = UDim.new(0, value[1]), UDim.new(0, value[2])
-            pad.PaddingBottom, pad.PaddingLeft = UDim.new(0, value[3]), UDim.new(0, value[4])
+            local pad = Safe.New("UIPadding")
+            Safe.Fill(pad, {
+                PaddingTop = UDim.new(0, value[1]),
+                PaddingRight = UDim.new(0, value[2]),
+                PaddingBottom = UDim.new(0, value[3]),
+                PaddingLeft = UDim.new(0, value[4]),
+            })
             pad.Parent = object
         elseif property == "Paint" then
             self:Paint(object, value, props.Fade)
         elseif property ~= "Fade" and property ~= "Bold" then
-            object[property] = value
+            plain[property] = value
         end
     end
+    Safe.Fill(object, plain)
     object.Parent = parent
     self.Made[object] = true
+    if text then
+        Fit.Add(object)
+    end
     if not parent or not self.Made[parent] then
         self:Add(object)
     end
@@ -176,14 +197,17 @@ function Scope:Tween(object, seconds, goal)
             playing[object]:Cancel()
             playing[object] = nil
         end
-        for property, value in goal do
-            object[property] = value
-        end
+        Safe.Fill(object, goal)
         return
     end
-    local tween = Env.Tween:Create(object, TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), goal)
-    playing[object] = tween
-    tween:Play()
+    local ok = pcall(function()
+        local tween = Env.Tween:Create(object, TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), goal)
+        playing[object] = tween
+        tween:Play()
+    end)
+    if not ok then
+        Safe.Fill(object, goal)
+    end
 end
 
 return Scope

@@ -4,6 +4,7 @@ local Screen = use("screen")
 local Surface = use("surface")
 local Job = use("jobs")
 local Util = use("util")
+local Level = use("level")
 
 local Dialog = {}
 
@@ -28,6 +29,10 @@ local function card(hub, title, text)
         Position = UDim2.fromScale(0.5, 0.5),
     }, back)
     Surface.Scale(hub, scope, frame)
+    hub.Cards = (hub.Cards or 0) + 1
+    scope:Add(function()
+        hub.Cards -= 1
+    end)
     scope:Make("UIListLayout", { Padding = UDim.new(0, 8) }, frame)
     scope:Make("TextLabel", {
         AutomaticSize = tall,
@@ -129,6 +134,11 @@ local function hold(hub, scope, result)
     end)
     if job then
         job:Add(drop)
+        owner.Asking += 1
+        scope:Add(function()
+            owner.Asking -= 1
+            owner.Seen = os.clock()
+        end)
     end
     return coroutine.yield()
 end
@@ -161,7 +171,7 @@ function Dialog.Key(hub, options)
     end
     local path = hub.Config.Folder .. "/key.txt"
     local function good(key)
-        local ok, result = pcall(options.Check, key)
+        local ok, result = Level.Call(options.Check, key)
         if not ok then
             hub:Log("Key: " .. tostring(result))
         end

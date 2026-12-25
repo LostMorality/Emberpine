@@ -1,6 +1,7 @@
 local Scope = use("scope")
 local Surface = use("surface")
 local Screen = use("screen")
+local Safe = use("safe")
 
 local Popup = {}
 
@@ -20,7 +21,9 @@ function Popup.Open(hub, anchor, width, height, build)
         ZIndex = 50,
     })
     scope:Connect(back.Activated, function()
-        Popup.Close(hub)
+        if not hub.Holding then
+            Popup.Close(hub)
+        end
     end)
     local factor = Surface.Factor(hub)
     local spot, size = Surface.Spot(hub, anchor)
@@ -41,7 +44,7 @@ function Popup.Open(hub, anchor, width, height, build)
         ZIndex = 51,
     }, back)
     local edge = scope:Make("UIStroke", { Paint = { Color = "line" } }, frame)
-    edge.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    Safe.Put(edge, "ApplyStrokeMode", Enum.ApplyStrokeMode.Border)
     Surface.Scale(hub, scope, frame)
     build(scope, frame, height)
     back.Parent = hub.Gui

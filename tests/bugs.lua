@@ -396,7 +396,7 @@ test("typos in Emberpine.new", function(fake, Emberpine)
     said({ Titel = "A" }, '"Title"')
     said({ Title = "B", Theme = "Cly" }, '"Clay"')
     said({ Title = "C", OpenKey = "Rightctrl" }, "RightControl")
-    said({ Title = "D", Size = "XL" }, '"S", "M" or "L"')
+    said({ Title = "D", Size = "XXL" }, '"S", "M", "L" or "XL"')
     table.clear(fake.Warnings)
     local hub = Emberpine.new({ Title = "E", OpenKey = "MouseButton3" })
     hub:Tab("T")
@@ -3254,6 +3254,8 @@ do
             fake.Step(2)
             restart = true
             hub:Set("Emberpine.Code", code)
+            fake.Step(0.1)
+            fake.Click(rowOf(fake, "Use It", "TextButton"))
             fake.Step(2)
             local file = fake.Files["Emberpine/Bugs/configs/Shared.json"]
             check(file:find('"Farm",true', 1, true) ~= nil, "Farm is on in the shared config: " .. file)
@@ -4466,4 +4468,629 @@ test("old windows never share a name by accident", function(fake, Emberpine)
     for index, hub in hubs do
         check(hub.Closed, "window " .. index .. " stays")
     end
+end)
+
+for _, how in { "Pause Everything", "unload", "a setup that has them off" } do
+    test("no waiting job gets a turn during " .. how, function(fake, Emberpine)
+        local hub = Emberpine.new("Turns")
+        local box = hub:Tab("Main"):Section("Box")
+        local order, answers, made = {}, {}, {}
+        for _, name in { "A", "B", "C" } do
+            made[name] = box:Toggle(name, {
+                Run = function(job)
+                    answers[name] = job:Turn("Body", function()
+                        table.insert(order, name)
+                        job:Wait(50)
+                    end)
+                    job:Wait(1000)
+                end,
+            })
+        end
+        hub:Ready()
+        for _, name in { "A", "B", "C" } do
+            made[name]:Set(true)
+        end
+        fake.Step(1)
+        check(table.concat(order, ",") == "A" and made.B.Status == "After A", "B and C wait")
+        if how == "unload" then
+            hub:Unload()
+        elseif how == "Pause Everything" then
+            hub:Pause(true)
+        else
+            hub:Apply({ A = false, B = false, C = false })
+        end
+        fake.Step(5)
+        check(table.concat(order, ",") == "A", "ran " .. table.concat(order, ","))
+        check(answers.B == false and answers.C == false, "waiting turns return false")
+        if how == "Pause Everything" then
+            hub:Pause(false)
+            fake.Step(1)
+            check(table.concat(order, ",") == "A,A" and made.C.Status == "After A", "the line starts again")
+        end
+        hub:Unload()
+    end)
+end
+
+for _, new in { "F", "G" } do
+    test("an author key replaces the player's key on a late switch, " .. new, function(fake, Emberpine)
+        local function make(key)
+            local hub = Emberpine.new("Late")
+            local box = hub:Tab("Main"):Section("Box")
+            hub:Ready()
+            fake.Step(1)
+            local fly = box:Toggle("Fly", { Key = key })
+            fake.Step(1)
+            return hub, fly
+        end
+        local hub, fly = make()
+        hub:GiveKey(fly):Set("F")
+        fake.Step(2)
+        hub:Unload()
+        hub, fly = make(new)
+        fake.Press("F")
+        check(fly.Value == (new == "F"), "F")
+        fly:Set(false)
+        fake.Press(new)
+        check(fly.Value == true, "one press flips once")
+        hub:Unload()
+    end)
+end
+
+test("hidden pins take no room on the side list", function(fake, Emberpine)
+    fake.Resize(640, 360)
+    local hub = Emberpine.new("Pins")
+    local box = hub:Tab("Main"):Section("Box")
+    local boss = box:Toggle("Boss")
+    for index = 1, 5 do
+        boss:Toggle("Sub " .. index, { Pin = true })
+    end
+    local fly = box:Toggle("Fly")
+    hub:Ready()
+    fake.Step(1)
+    hub:Pin(fly, true)
+    fake.Step(1)
+    check(hub:Pinned(fly), "there is room")
+end)
+
+test("Back to Default works after SetValues", function(fake, Emberpine)
+    local hub = Emberpine.new("Vals")
+    local map = hub:Tab("Main"):Section("Box"):Dropdown("Map", { Values = { "Forest", "Snow" } })
+    hub:Ready()
+    fake.Step(1)
+    map:SetValues({ "Desert", "Lava" })
+    local function back()
+        for _, entry in Emberpine.Test("rowmenu").Items(hub.Items.Map) do
+            if entry.Name == "Back to Default" then
+                return entry.Run
+            end
+        end
+        return nil
+    end
+    check(not back(), "nothing to go back to")
+    map:Set("Lava")
+    local run = back()
+    check(run, "offered")
+    if run then
+        run()
+    end
+    check(map.Value == "Desert", "still " .. map.Value)
+end)
+
+test("a pin and key follow a renamed switch above", function(fake, Emberpine)
+    local function make(name, renamed)
+        local hub = Emberpine.new({ Title = "Dup", Renamed = renamed })
+        local box, last = hub:Tab("Main"):Section("Box"), nil
+        for _, over in { "Fish", "Mine", name } do
+            last = box:Toggle(over, true):Toggle("Auto")
+        end
+        hub:Ready()
+        fake.Step(1)
+        return hub, last
+    end
+    local hub, auto = make("Boss")
+    auto:Set(true)
+    hub:GiveKey(auto):Set("K")
+    hub:Pin(auto, true)
+    fake.Step(2)
+    hub:Unload()
+    hub, auto = make("Bosses", { Boss = "Bosses" })
+    check(auto.Value, "the value moved")
+    check(auto.KeyItem and auto.KeyItem.Value == "K", "the key moved")
+    check(hub:Pinned(auto), "the pin moved")
+end)
+
+test("a player's key follows a renamed button", function(fake, Emberpine)
+    local sold = 0
+    local function make(name, renamed)
+        local hub = Emberpine.new({ Title = "Shop", Renamed = renamed })
+        local sell = hub:Tab("Main"):Section("Box"):Button(name, function()
+            sold += 1
+        end)
+        hub:Ready()
+        fake.Step(1)
+        return hub, sell
+    end
+    local hub, sell = make("Sell")
+    hub:GiveKey(sell):Set("H")
+    fake.Step(2)
+    hub:Unload()
+    make("Sell All", { Sell = "SellAll" })
+    fake.Press("H")
+    check(sold == 1, "the key still sells")
+end)
+
+test("Back to Default starts nothing while paused", function(fake, Emberpine)
+    local hub = Emberpine.new("Rest")
+    local farm = hub:Tab("Main"):Section("Box"):Toggle("Farm", true)
+    hub:Ready()
+    fake.Step(1)
+    hub:Pause(true)
+    fake.Step(1)
+    for _, entry in Emberpine.Test("rowmenu").Items(hub.Items.Farm) do
+        if entry.Name == "Back to Default" then
+            entry.Run()
+        end
+    end
+    check(hub.Paused and farm.Value == false, "still paused")
+end)
+
+test("nobody gets a turn when unloading lets go of a held key", function(fake, Emberpine)
+    local hub = Emberpine.new("Held")
+    local box = hub:Tab("Main"):Section("Box")
+    local order, made = {}, {}
+    for _, name in { "A", "B" } do
+        made[name] = box:Toggle(name, {
+            Key = name == "A" and "F" or nil,
+            KeyMode = "Hold",
+            Run = function(job)
+                job:Turn("Body", function()
+                    table.insert(order, name)
+                    job:Wait(50)
+                end)
+                job:Wait(1000)
+            end,
+        })
+    end
+    hub:Ready()
+    fake.Step(1)
+    fake.KeyMove("F", true)
+    made.B:Set(true)
+    fake.Step(1)
+    check(table.concat(order, ",") == "A" and made.B.Status == "After A", "B waits")
+    hub:Unload()
+    fake.Step(5)
+    check(table.concat(order, ",") == "A", "ran " .. table.concat(order, ","))
+end)
+
+test("a setup that swaps jobs hands the turn to one it turns on", function(fake, Emberpine)
+    local hub = Emberpine.new("Swap")
+    local box = hub:Tab("Main"):Section("Box")
+    local order, made = {}, {}
+    for _, name in { "A", "New", "B", "C" } do
+        made[name] = box:Toggle(name, {
+            Run = function(job)
+                job:Turn("Body", function()
+                    table.insert(order, name)
+                    job:Wait(50)
+                end)
+                job:Wait(1000)
+            end,
+        })
+    end
+    hub:Ready()
+    for _, name in { "A", "B", "C" } do
+        made[name]:Set(true)
+    end
+    fake.Step(1)
+    hub:Apply({ A = false, B = false, C = true, New = true })
+    fake.Step(1)
+    check(table.concat(order, ",") == "A,C" and made.New.Status == "After C", table.concat(order, ",") .. " " .. tostring(made.New.Status))
+    check(made.New.State == "waiting", "New is " .. made.New.State)
+    hub:Unload()
+end)
+
+test("a player's button key stays with its own button", function(fake, Emberpine)
+    local pressed = {}
+    local function make(sections, renamed)
+        local hub, made = Emberpine.new({ Title = "Shops", Renamed = renamed }), {}
+        for _, name in sections do
+            made[name] = hub:Tab("Main"):Section(name):Button(renamed and "Sell All" or "Sell", function()
+                table.insert(pressed, name)
+            end)
+        end
+        hub:Tab("Main"):Section("Other"):Toggle(renamed and "Sell All" or "Sell")
+        hub:Ready()
+        fake.Step(1)
+        return hub, made
+    end
+    local hub, made = make({ "Farm", "Shop", "Bank" })
+    hub:GiveKey(made.Shop):Set("H")
+    fake.Step(2)
+    hub:Unload()
+    hub = make({ "Farm", "Shop", "Bank" }, { Sell = "SellAll" })
+    fake.Press("H")
+    check(table.concat(pressed, ",") == "Shop", "pressed " .. table.concat(pressed, ","))
+    check(hub.Items.SellAll.KeyItem == nil, "the switch with that name has no key")
+end)
+
+test("a new job can join the line right after the holder was cancelled", function(fake, Emberpine)
+    local hub = Emberpine.new("Line")
+    local box = hub:Tab("Main"):Section("Box")
+    local made, helper = {}, nil
+    for _, name in { "A", "B", "C" } do
+        made[name] = box:Toggle(name, {
+            Run = function(job)
+                if name == "A" then
+                    helper = fake.Env.task.spawn(function()
+                        job:Turn("Body", function()
+                            fake.Env.task.wait(100)
+                        end)
+                    end)
+                    job:Wait(1000)
+                end
+                job:Turn("Body", function()
+                    job:Wait(50)
+                end)
+                job:Wait(1000)
+            end,
+        })
+    end
+    hub:Ready()
+    made.A:Set(true)
+    made.B:Set(true)
+    fake.Step(1)
+    fake.Env.task.cancel(helper)
+    made.C:Set(true)
+    fake.Step(1)
+    check(made.B.State == "on" and made.C.State == "waiting" and made.C.Status == "After B", made.C.State .. " " .. tostring(made.C.Status))
+    hub:Unload()
+end)
+
+test("one key per control in a share code", function(fake, Emberpine)
+    local hub = Emberpine.new("Twice")
+    local farm = hub:Tab("Main"):Section("Box"):Toggle("Farm")
+    hub:Ready()
+    local Guard = Emberpine.Test("guard")
+    local item, real = Guard.Raw(farm), Guard.Raw(hub)
+    real:GiveKey(item)
+    item.KeyItem:Set("F")
+    fake.Step(2)
+    local text = fake.Files["Emberpine/Twice/configs/Main.json"]
+    local saved = fake.Env.game:GetService("HttpService"):JSONDecode(text)
+    table.insert(saved.Keys, { saved.Keys[1][1], "G" })
+    check(#Emberpine.Test("config").Entries(saved.Keys, "string") == 1, "only the first counts")
+end)
+
+test("a locked control stays when its open menu is used", function(fake, Emberpine)
+    local hub = Emberpine.new("Locks")
+    local speed = hub:Tab("Main"):Section("Box"):Slider("Speed", { Min = 1, Max = 9 })
+    hub:Ready()
+    speed:Set(5)
+    local list = Emberpine.Test("rowmenu").Items(Emberpine.Test("guard").Raw(speed))
+    speed:Lock("Not now")
+    for _, entry in list do
+        if entry.Name == "Back to Default" then
+            entry.Run()
+        end
+    end
+    check(speed.Value == 5, "it keeps its value")
+end)
+
+test("Undo shows with messages off", function(fake, Emberpine)
+    local hub = Emberpine.new("Quiet")
+    hub:Tab("Main"):Section("Box"):Toggle("Farm")
+    hub:Ready()
+    hub:Set("Emberpine.Messages", false)
+    fake.Step(0.5)
+    hub:Say("Hello")
+    fake.Step(0.5)
+    check(rowOf(fake, "Hello") == nil, "others stay hidden")
+    hub:Set("Emberpine.Code", 'EMBERPINE1 {"Format":1,"Hub":"Quiet","Values":[["Farm",true]]}')
+    fake.Step(0.5)
+    fake.Click(rowOf(fake, "Use It", "TextButton"))
+    fake.Step(0.5)
+    check(hub:Get("Farm") == true, "loaded")
+    local undo = rowOf(fake, "Undo", "TextButton")
+    check(undo ~= nil, "Undo is there")
+    fake.Click(undo)
+    fake.Step(0.5)
+    check(hub:Get("Farm") == false, "and works")
+end)
+
+test("live text that never answers is let go", function(fake, Emberpine)
+    local hub = Emberpine.new("Hang")
+    local label = hub:Tab("Main"):Section("Box"):Label(function()
+        coroutine.yield()
+    end)
+    hub:Ready()
+    fake.Step(2)
+    local held = Emberpine.Test("guard").Raw(hub).Scope.Held
+    local function threads()
+        local count = 0
+        for thing in held do
+            count += type(thing) == "thread" and 1 or 0
+        end
+        return count
+    end
+    label:Set("Plain")
+    fake.Step(2)
+    local least = threads()
+    for _ = 1, 5 do
+        label:Set(function()
+            coroutine.yield()
+        end)
+        fake.Step(2)
+        label:Set("Plain")
+        fake.Step(1)
+    end
+    check(threads() <= least, "threads left " .. threads() .. " of " .. least)
+end)
+
+test("a helper cut off while it waits leaves nothing", function(fake, Emberpine)
+    local hub = Emberpine.new("Pass")
+    local box = hub:Tab("Main"):Section("Box")
+    local signal = fake.Env.workspace.ChildAdded
+    local job
+    box:Toggle("Farm", {
+        Every = 1,
+        Run = function(given)
+            job = given
+            given:Add(fake.Env.task.spawn(function()
+                given:Wait(signal)
+            end))
+        end,
+    }):Set(true)
+    hub:Ready()
+    fake.Step(1)
+    fake.Step(12)
+    local count = 0
+    for _ in job.Waits do
+        count += 1
+    end
+    check(count <= 2, count .. " waits left")
+end)
+
+test("Add names the wrong part", function(fake, Emberpine)
+    local hub = Emberpine.new("Sum")
+    local ok, problem = pcall(function()
+        hub:Data({ Coins = false }):Add("Coins")
+    end)
+    check(not ok and problem:find("Coins is a boolean", 1, true) ~= nil, tostring(problem))
+end)
+
+test("the third control with one name follows Renamed", function(fake, Emberpine)
+    local function make(name, renamed)
+        local hub, made = Emberpine.new({ Title = "Shop", Renamed = renamed }), {}
+        local box = hub:Tab("Main"):Section("Box")
+        for index = 1, 3 do
+            made[index] = box:Toggle(name)
+        end
+        hub:Ready()
+        fake.Step(1)
+        return hub, made
+    end
+    local hub, made = make("Buy")
+    for index = 1, 3 do
+        made[index]:Set(true)
+    end
+    hub:GiveKey(made[3]):Set("K")
+    fake.Step(2)
+    hub:Unload()
+    hub, made = make("Purchase", { Buy = "Purchase" })
+    check(made[1].Value and made[2].Value, "the first two kept their value")
+    check(made[3].Value, "the third lost its value")
+    check(made[3].KeyItem and made[3].KeyItem.Value == "K", "the third lost its key")
+    hub:Unload()
+end)
+
+test("a late button does not take another button's key", function(fake, Emberpine)
+    local pressed = {}
+    local function make(order)
+        local hub = Emberpine.new("Late")
+        local tab, made = hub:Tab("Main"), {}
+        hub:Ready()
+        for _, name in order do
+            made[name] = tab:Section(name):Button("Sell", function()
+                table.insert(pressed, name)
+            end)
+            fake.Step(1)
+        end
+        return hub, made
+    end
+    local hub, made = make({ "Farm", "Shop" })
+    hub:GiveKey(made.Farm):Set("H")
+    fake.Step(2)
+    hub:Unload()
+    make({ "Shop", "Farm" })
+    fake.Press("H")
+    fake.Step(1)
+    check(table.concat(pressed, ",") == "Farm", "pressed " .. table.concat(pressed, ","))
+end)
+
+test("a player's key follows Renamed like the value does", function(fake, Emberpine)
+    local function make(new)
+        local hub = Emberpine.new({ Title = "R", Renamed = new and { Farm = "OldFarm" } or nil })
+        local box = hub:Tab("Main"):Section("Box")
+        local farm = box:Toggle("Farm")
+        local old = new and box:Toggle("Old Farm")
+        hub:Ready()
+        fake.Step(1)
+        return hub, farm, old
+    end
+    local hub, farm, old = make()
+    farm:Set(true)
+    hub:GiveKey(hub.Items.Farm):Set("K")
+    fake.Step(3)
+    hub:Unload()
+    hub, farm, old = make(true)
+    check(old.Value and not farm.Value, "the value moved")
+    check(hub.Items.OldFarm.KeyItem ~= nil, "the key did not move")
+    check(hub.Items.Farm.KeyItem == nil, "the new switch has the key")
+    hub:GiveKey(hub.Items.Farm):Set("J")
+    hub.Items.OldFarm.KeyItem:Set("None")
+    fake.Step(3)
+    hub:Unload()
+    hub = make(true)
+    check(hub.Items.Farm.KeyItem and hub.Items.Farm.KeyItem.Value == "J", "a key set after the update stays")
+    check(hub.Items.OldFarm.KeyItem == nil, "the old switch took it")
+end)
+
+test("a saved friend who joins later is the picked player", function(fake, Emberpine)
+    local players = fake.Env.game:GetService("Players")
+    local me, bob = players.LocalPlayer, { Name = "bob", DisplayName = "Bob", UserId = 2 }
+    local here = { me, bob }
+    players.GetPlayers = function()
+        return table.clone(here)
+    end
+    local function make()
+        local hub = Emberpine.new("Follow")
+        local friend = hub:Tab("Main"):Section("Box"):Dropdown("Friend", { Players = true })
+        hub:Ready()
+        fake.Step(1)
+        return hub, friend
+    end
+    local hub, friend = make()
+    friend:Set("Bob @bob")
+    fake.Step(2)
+    hub:Unload()
+    here = { me }
+    hub, friend = make()
+    check(friend:Player() == nil, "not here yet")
+    here = { me, bob }
+    fake.Step(10)
+    check(friend:Player() == bob, "Bob is here and saved, but Player() is " .. tostring(friend:Player()))
+    hub:Unload()
+end)
+
+test("Reset leaves a pick that is already the default", function(fake, Emberpine)
+    local hub = Emberpine.new("K")
+    local names = { "Wolf", "Bear" }
+    local enemy = hub:Tab("Main"):Section("Box"):Dropdown("Enemy", {
+        Default = "Wolf",
+        Values = function()
+            return names
+        end,
+    })
+    hub:Ready()
+    fake.Step(1)
+    names = { "Bear" }
+    hub.Items.Enemy:Reload()
+    check(enemy.Value == "Wolf", "stays " .. enemy.Value)
+    enemy:Reset()
+    check(enemy.Value == "Wolf", "reset gave " .. enemy.Value)
+end)
+
+test("Back to Default is not offered when it changes nothing", function(fake, Emberpine)
+    local hub = Emberpine.new("K")
+    local box = hub:Tab("Main"):Section("Box")
+    local bag = box:Slider("Bag", { Min = 1, Max = 200, Default = 100 })
+    local many = box:Dropdown("Many", { Values = { "A", "B" }, Default = { "A", "B" }, Many = true })
+    hub:Ready()
+    fake.Step(1)
+    bag:SetRange(1, 50)
+    many:SetValues({ "A", "C" })
+    local function offered(item)
+        for _, entry in Emberpine.Test("rowmenu").Items(item) do
+            if entry.Name == "Back to Default" then
+                return true
+            end
+        end
+        return false
+    end
+    bag:Reset()
+    many:Reset()
+    check(not offered(hub.Items.Bag), "slider still offers it at " .. bag.Value)
+    check(not offered(hub.Items.Many), "dropdown still offers it")
+    bag:Set(20)
+    many:Set({ "C" })
+    check(offered(hub.Items.Bag) and offered(hub.Items.Many), "offered again after a change")
+end)
+
+test("numbered twins follow Renamed with their own keys, inner controls and buttons", function(fake, Emberpine)
+    local pressed = {}
+    local function make(name, button, renamed)
+        local hub, made = Emberpine.new({ Title = "Zones", Renamed = renamed }), {}
+        local box = hub:Tab("Main"):Section("Box")
+        for index = 1, 4 do
+            local farm = box:Toggle(name, { Key = true })
+            local sell = box:Button(button, function()
+                table.insert(pressed, index)
+            end)
+            made[index] = { Farm = farm, Size = farm:Slider("Size"), Sell = sell }
+        end
+        hub:Ready()
+        fake.Step(1)
+        return hub, made
+    end
+    local hub, made = make("Zone1", "Sell")
+    for index, key in { "F", "G", "H", "J" } do
+        made[index].Farm.KeyItem:Set(key)
+        made[index].Size:Set(index * 10)
+    end
+    hub:GiveKey(made[4].Sell):Set("K")
+    fake.Step(2)
+    hub:Unload()
+    hub, made = make("Area", "Sell All", { Zone1 = "Area", Sell = "SellAll" })
+    for index, key in { "F", "G", "H", "J" } do
+        check(made[index].Farm.KeyItem.Value == key, index .. " has key " .. made[index].Farm.KeyItem.Value)
+        check(made[index].Size.Value == index * 10, index .. " has size " .. made[index].Size.Value)
+    end
+    fake.Press("K")
+    check(table.concat(pressed, ",") == "4", "pressed " .. table.concat(pressed, ","))
+    hub:Unload()
+end)
+
+test("saved friends who join later are found by a list with many picks", function(fake, Emberpine)
+    local players = fake.Env.game:GetService("Players")
+    local bob, cat = { Name = "bob", DisplayName = "bob", UserId = 2 }, { Name = "cat", DisplayName = "cat", UserId = 3 }
+    local here = { players.LocalPlayer, bob, cat }
+    players.GetPlayers = function()
+        return table.clone(here)
+    end
+    local fired = 0
+    local function make()
+        local hub = Emberpine.new("Friends")
+        local friends = hub:Tab("Main"):Section("Box"):Dropdown("Friends", { Players = true, Many = true })
+        hub:Ready()
+        fake.Step(1)
+        return hub, friends
+    end
+    local hub, friends = make()
+    friends:Set({ "bob", "cat" })
+    fake.Step(2)
+    hub:Unload()
+    here = { players.LocalPlayer, bob }
+    hub, friends = make()
+    friends:On(function()
+        fired += 1
+        friends:Player()
+    end)
+    check(#friends:Player() == 1, "only bob is here")
+    here = { players.LocalPlayer, bob, cat }
+    check(#friends:Player() == 2 and friends:Has("cat"), "cat joined")
+    friends:Player()
+    fake.Step(1)
+    check(fired == 1, "Changed ran " .. fired .. " times")
+    hub:Unload()
+end)
+
+test("controls without a value can be reset", function(fake, Emberpine)
+    local hub = Emberpine.new("Plain")
+    local box = hub:Tab("Main"):Section("Box")
+    local button = box:Button("Go", { Id = "Go", Run = function() end })
+    local all = {
+        button,
+        box:Label("Hello"),
+        box:Paragraph("Title", "Text"),
+        box:Stats({ "Wins" }),
+        box:Progress("Done"),
+    }
+    hub:Ready()
+    fake.Step(1)
+    for index, item in all do
+        check(item:Reset() == false, "control " .. index .. " was reset")
+    end
+    local ok, problem = pcall(hub.Set, hub, "Go", 5)
+    check(not ok and problem:find('"Go" has no value to set', 1, true), tostring(problem))
+    hub:Unload()
 end)

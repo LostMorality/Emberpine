@@ -1,8 +1,10 @@
 local Scope = use("scope")
+local Safe = use("safe")
 local Surface = use("surface")
 local Builder = use("builder")
 local Controls = use("controls")
 local Screen = use("screen")
+local Level = use("level")
 
 local Attach = {}
 Attach.__index = Attach
@@ -81,7 +83,7 @@ function Attach.new(hub, options)
             if not target or not target:IsDescendantOf(game) then
                 self:Aim(options.To)
                 if options.Find then
-                    local ok, found = pcall(options.Find)
+                    local ok, found = Level.Call(options.Find)
                     if not ok and self.Problem ~= found then
                         self.Problem = found
                         hub:Log("Attach: " .. tostring(found))
@@ -301,7 +303,7 @@ function Attach.Badge(hub, owner, object, options)
     end
     follow(scope, object, place)
     if clip then
-        scope:Connect(clip:GetPropertyChangedSignal("CanvasPosition"), place)
+        Safe.Changed(scope, clip, "CanvasPosition", place)
         scope:Connect(clip:GetPropertyChangedSignal("AbsoluteSize"), place)
     end
     scope:Connect(object.Destroying, function()

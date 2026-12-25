@@ -7,6 +7,10 @@ local Pointer = use("pointer")
 local Popup = use("popup")
 local Util = use("util")
 local Surface = use("surface")
+local Safe = use("safe")
+local Level = use("level")
+local Guard = use("guard")
+local Rowmenu = use("rowmenu")
 
 local Controls = {}
 
@@ -35,6 +39,8 @@ local function describe(item)
     end
     if item.Locked then
         note = item.Locked ~= "true" and item.Locked or "Locked"
+    elseif item.Rest and not note then
+        note = "Paused"
     elseif item.State == "problem" then
         note, role = "! " .. (note or "Needs you"), "bad"
     end
@@ -66,6 +72,7 @@ local function row(scope, item, parent, order, room, class)
     scope.Hub.Tip.Bind(scope, frame, function()
         return item.Tip
     end)
+    Rowmenu.Bind(scope, item, label)
     scope.Frame = frame
     frame.Parent = parent
     return frame, label
@@ -75,7 +82,7 @@ local function watch(scope, item, refresh)
     local function view()
         refresh(item)
     end
-    item.Views[view] = true
+    item.Views[view] = scope.Frame or true
     scope:Add(function()
         item.Views[view] = nil
     end)
@@ -85,7 +92,27 @@ end
 local function basic(frame, label, item)
     frame.Visible = item:Visible()
     label.Text = describe(item)
-    label.TextTransparency = item.Locked and 0.5 or 0
+    Safe.Put(label, "TextTransparency", item.Locked and 0.5 or 0)
+end
+
+local short = {
+    RightControl = "RCtrl",
+    LeftControl = "LCtrl",
+    RightShift = "RShift",
+    LeftShift = "LShift",
+    LeftAlt = "LAlt",
+    RightAlt = "RAlt",
+    Return = "Enter",
+    Unknown = "None",
+    MouseButton2 = "RMB",
+    MouseButton3 = "MMB",
+}
+
+local function rival(hub, item)
+    local other = hub:Rival(item)
+    if other then
+        hub:Say(short[item.Value] or Util.Pad(item.Value), "Also used by " .. other)
+    end
 end
 
 local function capture(scope, hub, item, button)
@@ -108,6 +135,9 @@ local function capture(scope, hub, item, button)
                 if shared.EmberpineCapture == mine then
                     shared.EmberpineCapture = nil
                 end
+                if item.Own and item.Value == "None" and item.Own.KeyItem == item then
+                    hub:DropKey(item.Own)
+                end
             end)
         end
     end
@@ -115,7 +145,7 @@ local function capture(scope, hub, item, button)
         if item.Locked or not mine.Live() then
             finish()
             item:Refresh()
-        elseif input.UserInputType == Enum.UserInputType.Keyboard then
+        elseif input.UserInputType == Enum.UserInputType.Keyboard or Util.PadKey(input) then
             local name = input.KeyCode.Name
             finish()
             if name == "Backspace" or name == "Delete" then
@@ -123,6 +153,7 @@ local function capture(scope, hub, item, button)
             elseif name ~= "Escape" and name ~= "Unknown" then
                 local same = item.Value == name
                 item:Set(name)
+                rival(hub, item)
                 if same and item.Again then
                     item.Again()
                 end
@@ -134,6 +165,7 @@ local function capture(scope, hub, item, button)
         then
             finish()
             item:Set(input.UserInputType.Name)
+            rival(hub, item)
             item:Refresh()
         elseif input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             finish()
@@ -141,20 +173,15 @@ local function capture(scope, hub, item, button)
         end
     end)
     scope:Add(finish)
+    return true
 end
 
-local short = {
-    RightControl = "RCtrl",
-    LeftControl = "LCtrl",
-    RightShift = "RShift",
-    LeftShift = "LShift",
-    LeftAlt = "LAlt",
-    RightAlt = "RAlt",
-    Return = "Enter",
-    Unknown = "None",
-    MouseButton2 = "RMB",
-    MouseButton3 = "MMB",
-}
+local function caption(key)
+    if key.Value == "None" then
+        return "No key"
+    end
+    return (key.Mode == "Hold" and "Hold " or "") .. (short[key.Value] or Util.Pad(key.Value))
+end
 
 local function keyButton(scope, hub, item, parent, offset, small)
     local button = scope:Make("TextButton", {
@@ -179,17 +206,38 @@ local function keyButton(scope, hub, item, parent, offset, small)
                 item:SetMode(item.Mode == "Hold" and "Toggle" or "Hold")
             end
         end)
+    end
+    if item.Mode or item.Own then
         hub.Tip.Bind(scope, button, function()
-            return item.Mode == "Hold" and "On while you hold the key. Right click to change." or "Press to switch. Right click for hold."
+            local other = hub:Rival(item)
+            local text = item.Mode == "Hold" and "On while you hold the key. Right click to change."
+                or item.Mode and "Press to switch. Right click for hold."
+                or "Press the key to use this button."
+            return other and text .. "\nAlso used by " .. other or text
         end)
     end
     watch(scope, item, function()
-        button.Text = short[item.Value] or item.Value == "None" and "No key" or item.Value
-        if item.Mode == "Hold" and item.Value ~= "None" then
-            button.Text = "Hold " .. button.Text
-        end
+        button.Text = caption(item)
     end)
     return button
+end
+
+local function chips(scope, hub, item, frame, offset)
+    local key, inner
+    return function()
+        if key ~= item.KeyItem then
+            key = item.KeyItem
+            if inner then
+                inner:Sweep()
+                inner, scope.Chip = nil, nil
+            end
+            if key and not Screen.Touch then
+                inner = Scope.new(scope)
+                scope.Chip = keyButton(inner, hub, key, frame, offset, true)
+            end
+        end
+        return inner and math.max(key.Mode == "Hold" and 104 or 66, #caption(key) * 8 + 16) or 0
+    end
 end
 
 local build = use("display")
@@ -202,11 +250,11 @@ function build.toggle(scope, item, parent, order, hub)
     if big() and not main then
         width, height = 44, 26
     end
-    local room = UDim.new(0, width + 24 + (item.KeyItem and not Screen.Touch and 66 or 0))
+    local room = UDim.new(0, width + 24)
     local frame, label = row(scope, item, parent, order, room, "TextButton")
     if main then
-        label.TextSize = 21
-        label.FontFace = Scope.Bold
+        Safe.Put(label, "TextSize", 21)
+        Scope.Face(label, true)
         label.Size = UDim2.new(1, -room.Offset, 0, 62)
     end
     local lamp = Lamp.new(scope, {
@@ -230,26 +278,22 @@ function build.toggle(scope, item, parent, order, hub)
         Size = UDim2.fromOffset((width - 8) // 2, height - 6),
     }, switch)
     local face = scope.Painted[#scope.Painted]
-    if item.KeyItem and not Screen.Touch then
-        keyButton(scope, hub, item.KeyItem, frame, width + 24, true)
-    end
+    local chip = chips(scope, hub, item, frame, width + 24)
     scope:Connect(frame.MouseEnter, function()
-        frame.BackgroundTransparency = main and 1 or 0
+        Safe.Put(frame, "BackgroundTransparency", main and 1 or 0)
     end)
     scope:Connect(frame.MouseLeave, function()
-        frame.BackgroundTransparency = 1
+        Safe.Put(frame, "BackgroundTransparency", 1)
     end)
     scope:Connect(frame.Activated, function()
-        if not item.Locked then
+        if not item.Locked and not hub.Holding then
             item:Set(not item.Value)
         end
     end)
     local drawn
     watch(scope, item, function()
         basic(frame, label, item)
-        if item.KeyItem and not Screen.Touch then
-            label.Size = UDim2.new(1, -room.Offset - (item.KeyItem.Mode == "Hold" and 38 or 0), 0, label.Size.Y.Offset)
-        end
+        label.Size = UDim2.new(1, -room.Offset - chip(), 0, label.Size.Y.Offset)
         lamp(item.Value and item.State or "off")
         scope:Repaint(back, "BackgroundColor3", item.Value and "lamp" or "line")
         scope:Repaint(face, "BackgroundColor3", item.Value and "ink" or "dim")
@@ -319,7 +363,7 @@ function build.slider(scope, item, parent, order, hub)
                 return false
             end
             if page then
-                page.ScrollingEnabled = false
+                Safe.Put(page, "ScrollingEnabled", false)
             end
             move(input)
             return true
@@ -327,7 +371,7 @@ function build.slider(scope, item, parent, order, hub)
         Move = move,
         Stop = function()
             if page then
-                page.ScrollingEnabled = true
+                Safe.Put(page, "ScrollingEnabled", true)
             end
         end,
     })
@@ -353,7 +397,7 @@ function build.slider(scope, item, parent, order, hub)
         local at = (item.Value - options.Min) / (options.Max - options.Min)
         fill.Size = UDim2.fromScale(at, 1)
         knob.Position = UDim2.fromScale(at, 0.5)
-        box.TextEditable = not item.Locked
+        Safe.Put(box, "TextEditable", not item.Locked)
         if not box:IsFocused() then
             box.Text = item:Word(Util.Commas(item.Value) .. tostring(options.Unit or ""), item.Value)
         end
@@ -394,9 +438,9 @@ local function options(scope, hub, item, anchor)
         }, frame)
         local rows = {}
         local function draw()
-            list.CanvasSize = UDim2.fromOffset(0, #shown * line)
+            Safe.Put(list, "CanvasSize", UDim2.fromOffset(0, #shown * line))
             none.Visible = #shown == 0
-            local first = math.clamp(list.CanvasPosition.Y // step, 0, math.max(0, #shown - 1))
+            local first = math.clamp(Safe.Read(list, "CanvasPosition", Vector2.zero).Y // step, 0, math.max(0, #shown - 1))
             for index, entry in rows do
                 local value = shown[first + index]
                 entry.Button.Visible = value ~= nil
@@ -406,9 +450,9 @@ local function options(scope, hub, item, anchor)
                     local on = item.Options.Many and item:Has(value) or item.Value == value
                     entry.Button.Position = UDim2.fromOffset(0, (first + index - 1) * line)
                     entry.Button.Text = value
-                    entry.Button.FontFace = on and Scope.Bold or Scope.Regular
+                    Scope.Face(entry.Button, on)
                     entry.Mark.Visible = on
-                    entry.Button.TextTransparency = full and not on and 0.6 or 0
+                    Safe.Put(entry.Button, "TextTransparency", full and not on and 0.6 or 0)
                 end
             end
         end
@@ -431,10 +475,10 @@ local function options(scope, hub, item, anchor)
                 Size = UDim2.fromOffset(4, 14),
             }, entry.Button)
             pop:Connect(entry.Button.MouseEnter, function()
-                entry.Button.BackgroundTransparency = 0
+                Safe.Put(entry.Button, "BackgroundTransparency", 0)
             end)
             pop:Connect(entry.Button.MouseLeave, function()
-                entry.Button.BackgroundTransparency = 1
+                Safe.Put(entry.Button, "BackgroundTransparency", 1)
             end)
             pop:Connect(entry.Button.Activated, function()
                 local value = entry.Value
@@ -467,7 +511,7 @@ local function options(scope, hub, item, anchor)
             end)
             rows[index] = entry
         end
-        pop:Connect(list:GetPropertyChangedSignal("CanvasPosition"), draw)
+        Safe.Changed(pop, list, "CanvasPosition", draw)
         local word = ""
         local function filter()
             values = item.Values
@@ -493,7 +537,7 @@ local function options(scope, hub, item, anchor)
             pop:Connect(find:GetPropertyChangedSignal("Text"), function()
                 word = find.Text:lower()
                 filter()
-                list.CanvasPosition = Vector2.zero
+                Safe.Put(list, "CanvasPosition", Vector2.zero)
                 draw()
             end)
         end
@@ -551,11 +595,11 @@ function build.pick(scope, item, parent, order, hub)
         end
         local display = item.Options.Display
         if display then
-            local ok, text = pcall(display, item)
+            local ok, text = Level.Call(display, item)
             value = ok and text ~= nil and tostring(text) or value
         end
         button.Text = value == "" and (item.Options.Empty or "None") or value
-        button.TextTransparency = item.Locked and 0.5 or 0
+        Safe.Put(button, "TextTransparency", item.Locked and 0.5 or 0)
     end)
 end
 
@@ -607,9 +651,9 @@ local function choice(outer, item, parent, order)
             basic(frame, label, item)
             for value, button in buttons do
                 local on = value == item.Value
-                button.BackgroundTransparency = on and 0 or 1
-                button.FontFace = on and Scope.Bold or Scope.Regular
-                button.TextTransparency = item.Locked and 0.5 or on and 0 or 0.3
+                Safe.Put(button, "BackgroundTransparency", on and 0 or 1)
+                Scope.Face(button, on)
+                Safe.Put(button, "TextTransparency", item.Locked and 0.5 or on and 0 or 0.3)
             end
         end
 end
@@ -644,7 +688,7 @@ local function box(scope, item, parent, order, width, read, write, align)
     )
     local before
     scope:Connect(input.Focused, function()
-        input.TextTruncate = Enum.TextTruncate.None
+        Safe.Put(input, "TextTruncate", Enum.TextTruncate.None)
         input.Text = item.Kind == "number" and tostring(item.Value) or item.Value
         before = input.Text
     end)
@@ -656,7 +700,7 @@ local function box(scope, item, parent, order, width, read, write, align)
         end)
     end
     scope:Connect(input.FocusLost, function()
-        input.TextTruncate = cut
+        Safe.Put(input, "TextTruncate", cut)
         if not item.Locked and input.Text ~= before then
             write(input.Text)
         end
@@ -664,7 +708,7 @@ local function box(scope, item, parent, order, width, read, write, align)
     end)
     watch(scope, item, function()
         basic(frame, label, item)
-        input.TextEditable = not item.Locked
+        Safe.Put(input, "TextEditable", not item.Locked)
         if not input:IsFocused() then
             input.Text = read()
         end
@@ -723,20 +767,12 @@ function build.button(scope, item, parent, order, hub)
     }, frame)
     local paint = scope.Painted[#scope.Painted]
     frame.Parent = parent
+    local chip = chips(scope, hub, item, frame, 0)
+    Rowmenu.Bind(scope, item, button)
     local function run()
-        local pressed = item.Options.Pressed
-        if not pressed or item.Locked then
-            return
+        if not hub.Holding then
+            item:Press()
         end
-        task.spawn(function()
-            local ok, problem = xpcall(pressed, function(message)
-                return tostring(message) .. "\n" .. debug.traceback()
-            end, item)
-            if not ok then
-                hub:Log(item.Text .. ": " .. problem)
-                hub:Say(item.Text, "That did not work. See the log.", "bad")
-            end
-        end)
     end
     if item.Options.Confirm then
         local fill = scope:Make("Frame", {
@@ -794,8 +830,9 @@ function build.button(scope, item, parent, order, hub)
     end)
     watch(scope, item, function()
         frame.Visible = item:Visible()
+        button.Size = UDim2.new(1, -chip(), 0, height)
         button.Text = item.Locked and Screen.Touch and item.Text .. "\n" .. reason() or item.Text
-        button.TextTransparency = item.Locked and 0.5 or 0
+        Safe.Put(button, "TextTransparency", item.Locked and 0.5 or 0)
     end)
 end
 
@@ -861,12 +898,12 @@ local function palette(hub, item, anchor)
             TextXAlignment = top,
         }, frame)
         local function draw()
-            square.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+            Safe.Put(square, "BackgroundColor3", Color3.fromHSV(h, 1, 1))
             spot.Position = UDim2.fromScale(s, 1 - v)
             hueDot.Position = UDim2.fromScale(h, 0.5)
             if alpha then
                 alphaDot.Position = UDim2.fromScale(item.Alpha, 0.5)
-                alphaColor.Color = ColorSequence.new(Theme.Colors.bg, item.Value)
+                Safe.Put(alphaColor, "Color", ColorSequence.new(Theme.Colors.bg, item.Value))
             end
             if not hex:IsFocused() then
                 hex.Text = item:Saved()
@@ -932,8 +969,8 @@ function build.color(scope, item, parent, order, hub)
     end)
     watch(scope, item, function()
         basic(frame, label, item)
-        swatch.BackgroundColor3 = item.Value
-        swatch.BackgroundTransparency = item.Alpha and 1 - item.Alpha or 0
+        Safe.Put(swatch, "BackgroundColor3", item.Value)
+        Safe.Put(swatch, "BackgroundTransparency", item.Alpha and 1 - item.Alpha or 0)
     end)
 end
 
@@ -942,6 +979,7 @@ Controls.Watch = watch
 Controls.Build = build
 Controls.Big = big
 Controls.Basic = basic
+Controls.Capture = capture
 
 function Controls.Draw(owner, item, parent, order, hub, page)
     local scope = Scope.new(owner)

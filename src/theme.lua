@@ -1,3 +1,5 @@
+local Safe = use("safe")
+
 local Theme = {
     Order = { "Pine", "Clay", "Black", "Violet", "Harbor", "Plum", "Slate", "Contrast" },
     Name = "Pine",
@@ -107,13 +109,14 @@ function Theme.Make(name, seed)
 end
 
 function Theme.Apply(entry)
-    local object = entry[1]
+    local props = {}
     for property, role in entry[2] do
-        object[property] = Theme.Colors[role]
+        props[property] = Theme.Colors[role]
     end
     if entry[3] then
-        object.BackgroundTransparency = (1 - Theme.Visibility) * entry[3]
+        props.BackgroundTransparency = (1 - Theme.Visibility) * entry[3]
     end
+    Safe.Fill(entry[1], props)
 end
 
 local function blend()

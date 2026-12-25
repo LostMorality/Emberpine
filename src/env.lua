@@ -1,29 +1,54 @@
-local ref = cloneref or function(object)
-    return object
-end
-
-local function service(name)
-    return ref(game:GetService(name))
-end
-
-local Env = {
-    Players = service("Players"),
-    Input = service("UserInputService"),
-    Text = service("TextService"),
-    Tween = service("TweenService"),
-    Http = service("HttpService"),
-    Gui = service("GuiService"),
-    Run = service("RunService"),
-    Teleport = service("TeleportService"),
-    Shared = getgenv and getgenv() or _G,
-    Files = type(writefile) == "function"
-        and type(readfile) == "function"
-        and type(isfile) == "function"
-        and type(makefolder) == "function"
-        and type(isfolder) == "function",
+local names = {
+    Players = "Players",
+    Input = "UserInputService",
+    Text = "TextService",
+    Tween = "TweenService",
+    Http = "HttpService",
+    Gui = "GuiService",
+    Run = "RunService",
+    Teleport = "TeleportService",
 }
 
-Env.Player = Env.Players.LocalPlayer
+local function service(name)
+    local ok, found = pcall(function()
+        return game:GetService(name)
+    end)
+    if not ok or not found then
+        return nil
+    end
+    local copied, copy = pcall(function()
+        return cloneref(found)
+    end)
+    return copied and typeof(copy) == typeof(found) and copy or found
+end
+
+local Env = setmetatable({}, {
+    __index = function(self, key)
+        local value
+        if names[key] then
+            value = service(names[key]) or false
+        elseif key == "Player" then
+            value = self.Players and self.Players.LocalPlayer or nil
+        elseif key == "Files" then
+            value = type(writefile) == "function"
+                and type(readfile) == "function"
+                and type(isfile) == "function"
+                and type(makefolder) == "function"
+                and self.Http ~= false
+        elseif key == "Shared" then
+            local ok, shared = pcall(function()
+                return getgenv()
+            end)
+            value = ok and type(shared) == "table" and shared or type(_G) == "table" and not table.isfrozen(_G) and _G or {}
+        end
+        if value ~= nil then
+            rawset(self, key, value)
+        end
+        return value
+    end,
+})
+
+Env.Service = service
 
 function Env.Root()
     local ok, holder = pcall(function()
@@ -37,7 +62,7 @@ end
 
 function Env.Place(gui)
     local ok = pcall(function()
-        gui.Parent = Env.Root()
+        gui.Parent = assert(Env.Root(), "no place for the menu")
     end)
     if not ok then
         gui.Parent = Env.Player:WaitForChild("PlayerGui")
@@ -45,7 +70,11 @@ function Env.Place(gui)
 end
 
 function Env.Name()
-    return Env.Http:GenerateGUID(false):gsub("%-", ""):sub(1, math.random(9, 16))
+    local made = {}
+    for index = 1, math.random(9, 16) do
+        made[index] = ("%x"):format(math.random(0, 15))
+    end
+    return table.concat(made)
 end
 
 function Env.Copy(text)
@@ -67,6 +96,16 @@ function Env.Chatting()
         return chat.IsFocused
     end)
     return ok and focused == true
+end
+
+function Env.Folder(path)
+    local ok, found = pcall(function()
+        return isfolder(path)
+    end)
+    if ok and found == true then
+        return true
+    end
+    return (pcall(makefolder, path)) or not ok
 end
 
 function Env.Has(path)

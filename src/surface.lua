@@ -1,20 +1,33 @@
 local Screen = use("screen")
+local Safe = use("safe")
+local Fit = use("fit")
 
 local Surface = {}
 
 local sizes = { S = 0.88, M = 1, L = 1.15 }
 
 function Surface.Factor(hub)
+    if hub.Look.Size == "XL" then
+        local area = Surface.Area(hub)
+        local fits = math.min((area.X - 24) / 600, (area.Y - 24) / 400)
+        return math.clamp(math.floor(fits * 100) / 100, sizes.L, 1.5)
+    end
     return sizes[hub.Look.Size] or 1
 end
 
 function Surface.Scale(hub, scope, object)
-    local scale = Instance.new("UIScale")
-    scale.Scale = Surface.Factor(hub)
+    local scale = Safe.New("UIScale")
+    Safe.Put(scale, "Scale", Surface.Factor(hub))
     scale.Parent = object
-    hub:Listen("look", scope, function()
-        scale.Scale = Surface.Factor(hub)
-    end)
+    Fit.Scales[object] = scale
+    local function fit()
+        Safe.Put(scale, "Scale", Surface.Factor(hub))
+        if hub.Look.Size == "XL" and Fit.Big() then
+            Fit.All()
+        end
+    end
+    hub:Listen("look", scope, fit)
+    Screen.Watch(scope, fit)
     return scale
 end
 

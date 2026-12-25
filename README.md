@@ -20,6 +20,7 @@ One line to load. Works on PC and phone. Every menu comes with saving, themes an
 - **Eight themes, or your own color.** Text stays readable whatever you pick. Yes, even that yellow.
 - **Phone support.** Bigger buttons, and a small bar to open the menu.
 - **Typos get caught.** Write `Togle` and it asks if you meant `Toggle`.
+- **Players make it theirs.** They can right click a switch to give it a key or pin it, and pause everything at once.
 - **Old Obsidian scripts still run.** Change the lines that load the library and keep the rest.
 
 ## Start here
@@ -124,6 +125,8 @@ That's all you need to get going, kid. The rest of this page is for looking thin
 
 ## The controls
 
+The short version, on one page: [cheat sheet](CHEATSHEET.md).
+
 Every control works the same way: a name, then either a function or a list of options.
 
 <img src="images/controls.png" width="820" alt="A tab with a choice, text box, key, color, buttons, progress bar, list and code">
@@ -215,11 +218,74 @@ Tab:Main("Auto Farm", {
 | `job:Problem("Not enough gold")` | A red bar and a message |
 | `job:Done("Finished")` | The toggle turns itself off |
 | `job:Connect(signal, run)` | An event that disconnects when the toggle turns off |
+| `job:Change(object, "Size", new)` | Changes a property and puts the old value back when the toggle turns off |
 
 - Use `job:Wait(1)` instead of `task.wait(1)`. It wakes up early when the toggle turns off.
 - Write your loop as `while job:Alive() do`, not `while true do`.
 - If `Run` reaches its end, it starts again after a second. `Every = 5` makes that five seconds, and `job:Done()` stops it. If you only used `job:Connect`, it stays connected and does not start again.
 - After three errors in a row the toggle turns itself off and says so.
+- Add `Stuck = 60` and the toggle turns red when your code has done nothing for a minute.
+
+### Wait for something, and take turns
+
+`job:Wait` also takes a function or an event. You get what it found, or `false` when the time is up.
+
+`job:Turn` is for toggles that would fight over the same thing, like your character. One goes, the others show "After Boss" until it is done.
+
+```lua
+local Emberpine = loadstring(game:HttpGet("https://raw.githubusercontent.com/LostMorality/Emberpine/main/dist/Emberpine.lua"))()
+local Hub = Emberpine.new("Turns")
+local Farm = Hub:Tab("Farm", "swords"):Section("Farm")
+
+Farm:Toggle("Boss", {
+    Run = function(job)
+        job:Waiting("Looking for the boss")
+        local boss = job:Wait(function()
+            return workspace:FindFirstChild("Boss")
+        end, 60)
+        if not boss then
+            job:Done("No boss after a minute")
+            return
+        end
+        job:Turn("Character", function()
+            job:Working("Fighting " .. boss.Name)
+            job:Wait(5)
+        end)
+    end,
+})
+Farm:Toggle("Chests", {
+    Run = function(job)
+        job:Turn("Character", function()
+            job:Working("Opening chests")
+            job:Wait(5)
+        end)
+        job:Wait(1)
+    end,
+})
+```
+
+### Work without a switch, and remember things
+
+`Hub:Run` is a loop that needs no toggle. It gets the same `job` and stops when the menu is unloaded. `Hub:Data` saves your own numbers and text. It is not part of a setup or a share code.
+
+```lua
+local Emberpine = loadstring(game:HttpGet("https://raw.githubusercontent.com/LostMorality/Emberpine/main/dist/Emberpine.lua"))()
+local Hub = Emberpine.new("Counter")
+local Box = Hub:Tab("Main"):Section("Stats")
+local data = Hub:Data({ Minutes = 0 })
+
+Hub:Run("Clock", function(job)
+    while job:Wait(60) do
+        data:Add("Minutes", 1)
+    end
+end)
+
+Box:Label(function()
+    return "Played for " .. data:Get("Minutes") .. " minutes"
+end)
+```
+
+A `Label`, a `Paragraph` and `stats:Set` take a function like this one. It runs about once a second, only while you can see it.
 
 ## Showing things
 
@@ -286,11 +352,14 @@ Tab:SetBadge("new")
 ```
 
 - A list made by a function is read again every time the dropdown opens. Good for mobs and tools that come and go. A pick that went away stays picked. With `Many = true` it drops out of the list and comes back when it does.
-- `Players = true` lists who is in the server. The value is the name shown, like `"Bob"`, or `"Bobby @bob"` when their display name is different.
+- `Players = true` lists who is in the server. The value is the name shown, like `"Bob"`, or `"Bobby @bob"` when their display name is different. `friend:Player()` gives you the real player, or `nil` if they left.
 - `Id` is the save folder. Adding `game.PlaceId` keeps separate settings for each game.
 - Renaming a control in an update? `Emberpine.new({ Title = "My Script", Renamed = { WalkSpeed = "Speed" } })` keeps what players saved. Old name on the left, new name on the right, both without spaces.
 - `Tab:Show(false)` hides a tab and `Tab:Show(true)` brings it back.
-- Mouse keys are `MouseButton2` (right) and `MouseButton3` (middle).
+- Mouse keys are `MouseButton2` (right) and `MouseButton3` (middle). Controller buttons work too, like `ButtonX`.
+- On a toggle, `Pin = true` puts it in the side list from the start and `Pause = false` keeps it on when everything is paused.
+- `Words = "fast run"` adds words the search finds. `Menu = false` turns off the right click menu of a control.
+- `Hub:Pause(true)` pauses everything, `Hub:Pause(false)` goes on.
 - `Hub:Key({ Check = function(key) return key == "1234" end })` shows a key screen and gives back `true` or `false`.
 
 ## Messages and questions
@@ -337,10 +406,10 @@ You get this without writing anything.
 
 <img src="images/settings.png" width="820" alt="The Settings tab with configs, look, share and menu boxes">
 
-- **Configs:** save, load, load on start, save by itself, delete, and a code to share a setup with a friend.
+- **Configs:** save, load, load on start, save by itself, delete, and a code to share a setup with a friend. You see what a code changes before you use it, and there is an Undo.
 - **Look:** theme, your own color, how see-through the window is (30% to 100%), size, animations.
 - **Server:** rejoin, or copy a line that brings a friend to your server.
-- **Menu:** the open key, the side list, messages, tooltips, center the window, copy the log, unload.
+- **Menu:** Pause Everything, the open key, the side list, messages, tooltips, center the window, copy the log, unload.
 
 Files go in `workspace/Emberpine/<your script>/`. A backup is kept, so a crash while saving does not lose a setup.
 
@@ -350,6 +419,15 @@ To keep farming after the game moves you, tell Emberpine which file your script 
 local Emberpine = loadstring(game:HttpGet("https://raw.githubusercontent.com/LostMorality/Emberpine/main/dist/Emberpine.lua"))()
 local Hub = Emberpine.new({ Title = "My Farm", Script = "MyFarm.lua" })
 ```
+
+### For the player
+
+<img src="images/rowmenu.png" width="689" alt="The small right-click menu on a row, and the side list with two pinned switches">
+
+- **Right click a name** (hold it on a phone) for a small menu: **Set Key**, **Pin to Side List** and **Back to Default**.
+- **Pinned switches** stay in the side list while the menu is hidden. Click or tap them there to flip them.
+- **Pause Everything** turns off what is on. Switch it off and the same things come back.
+- **Search** takes words in any order and also looks inside lists.
 
 ### Themes
 
@@ -397,12 +475,38 @@ Box:AddToggle("Farm", { Text = "Auto Farm", Callback = function(on) end })
 
 Not carried over: videos, pop-out boxes, watermarks, and Obsidian's own theme colors (Emberpine's themes are used instead).
 
+## Sharing your script?
+
+The one line above always loads the newest Emberpine. If other people use your script, load one fixed version instead. It never changes, and this also keeps a copy so it still starts when GitHub is down.
+
+```lua
+local file = "Emberpine-1.2.0.lua"
+local link = "https://raw.githubusercontent.com/LostMorality/Emberpine/v1.2.0/dist/Emberpine.lua"
+local ending = 'return use%("main"%)%s*$'
+
+local ok, code = pcall(function()
+    return readfile(file)
+end)
+if not ok or not code or not code:find(ending) then
+    code = game:HttpGet(link)
+    assert(code:find(ending), "Emberpine did not download. Try again in a minute.")
+    pcall(function()
+        writefile(file, code)
+    end)
+end
+
+local Emberpine = loadstring(code)()
+local Hub = Emberpine.new("My Script")
+```
+
+To update, change `1.2.0` in both lines and try your script once. Calls that work today keep working: every example from older versions is tested again before a new one goes up.
+
 ## If something goes wrong
 
 - **Nothing appears?** Your executor needs `loadstring` and `game:HttpGet`. Nearly all of them have both.
 - **Want it to work without the download each time?** Save [`Emberpine.lua`](dist/Emberpine.lua) in your executor's `workspace` folder and load it with `loadstring(readfile("Emberpine.lua"))()`. It also stays on that version until you swap the file.
 - A typo tells you what you meant: `Emberpine: section has no "Togle". Did you mean "Toggle"?`
-- An error inside your function never breaks the menu. Open **Settings > Copy Log** to read it.
+- An error inside your function never breaks the menu. Open **Settings > Copy Log** to read it. It also says which executor and version you have, but not your name.
 - Running the script again replaces the old menu, as long as the `Id` (or the title, if you gave no `Id`) is the same.
 - Still stuck? Message **nolifepops** on Discord and say what you did and what went wrong.
 - To clean up your own things when the menu closes, use `Hub:OnClose(function() end)`.
@@ -413,10 +517,11 @@ You need Python, [Luau](https://github.com/luau-lang/luau/releases) and [StyLua]
 
 ```
 python tools/build.py
+python tools/sheet.py
 python tests/run.py
 ```
 
-That rebuilds `dist/Emberpine.lua` and runs the tests, including every example on this page.
+That rebuilds `dist/Emberpine.lua` and the cheat sheet, and runs the tests, including every example on this page.
 
 ## Credits
 

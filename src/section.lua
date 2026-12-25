@@ -1,6 +1,7 @@
 local Icons = use("icons")
 local Util = use("util")
 local Env = use("env")
+local Live = use("live")
 
 local Section = {}
 Section.__index = Section
@@ -10,9 +11,9 @@ local Tab = {}
 Tab.__index = Tab
 Tab.Guarded = "tab"
 
-local common = "Text Id Tip Shown Save Alert Owner Risk"
+local common = "Text Id Tip Shown Save Alert Owner Risk Menu Words"
 local allowed = {
-    toggle = "Default Changed Run Every Key KeyMode Children Listed",
+    toggle = "Default Changed Run Every Key KeyMode Children Listed Stuck Pin Pause",
     slider = "Default Changed Min Max Step Unit Format",
     pick = "Default Changed Values Many Max Optional Players Empty Display",
     choice = "Default Changed Values",
@@ -131,10 +132,29 @@ end
 
 local check = {}
 
-function check.toggle(options)
+local function number(hub, options, name, least, most)
+    local value = options[name]
+    if value == nil then
+        return
+    end
+    local fixed = tonumber(value)
+    if not fixed or fixed ~= fixed then
+        hub:Warn(("%s should be a number, not %s"):format(name, tostring(value)))
+        options[name] = nil
+    else
+        options[name] = math.clamp(fixed, least or -math.huge, most or math.huge)
+    end
+end
+
+function check.toggle(options, hub)
     need(options.Run == nil or type(options.Run) == "function", "Run must be a function")
     local mode = options.KeyMode
     need(mode == nil or mode == "Toggle" or mode == "Hold", 'KeyMode is "Toggle" or "Hold"')
+    options.Stuck = options.Stuck or nil
+    number(hub, options, "Stuck", 1)
+    if options.Pin == true and options.Risk then
+        hub:Warn(("%s has Risk, so it cannot be pinned"):format(tostring(options.Text)))
+    end
 end
 
 function check.slider(options)
@@ -151,25 +171,11 @@ local function people()
     local list = {}
     for _, player in Env.Players:GetPlayers() do
         if player ~= Env.Player then
-            table.insert(list, player.DisplayName == player.Name and player.Name or player.DisplayName .. " @" .. player.Name)
+            table.insert(list, Util.Person(player))
         end
     end
     table.sort(list)
     return list
-end
-
-local function number(hub, options, name, least, most)
-    local value = options[name]
-    if value == nil then
-        return
-    end
-    local fixed = tonumber(value)
-    if not fixed or fixed ~= fixed then
-        hub:Warn(("%s should be a number, not %s"):format(name, tostring(value)))
-        options[name] = nil
-    else
-        options[name] = math.clamp(fixed, least or -math.huge, most or math.huge)
-    end
 end
 
 function check.number(options, hub)
@@ -246,8 +252,8 @@ function check.stats(options)
     need(type(options.Names) == "table" and #options.Names > 0, 'stats need Names, like { "Wins", "Losses" }')
 end
 
-local function free(section, id, owner)
-    local items = section.Hub.Items
+local function free(section, id, owner, items)
+    items = items or section.Hub.Items
     local long = (section.Tab.Name .. "." .. (section.Title or "") .. "."):gsub("%s", "")
     local choices = { id, long .. id }
     if owner then
@@ -271,6 +277,15 @@ end
 
 local function add(section, kind, options, owner)
     local hub = section.Hub
+    local live
+    if kind == "label" and type(options.Text) == "function" then
+        live, options.Text = options.Text, ""
+    elseif kind == "paragraph" then
+        local slot = options.Body ~= nil and "Body" or "Text"
+        if type(options[slot]) == "function" then
+            live, options[slot] = options[slot], ""
+        end
+    end
     options.Text = options.Text ~= nil and tostring(options.Text) or nil
     if valued[kind] then
         need(options.Text and options.Text ~= "", ("a %s needs a name as its first value"):format(kind))
@@ -292,6 +307,16 @@ local function add(section, kind, options, owner)
     local item = hub:Register(kind, id, options, section, home and spot(section, over, home), home and spot(section, above, home))
     item.Spot = spot(section, over, (item.Text:gsub("%s", "")))
     item.Trail = home and item.Alias or id and "#" .. id or item.Spot
+    if live then
+        item:Set(live)
+    end
+    if kind == "button" and not id and not hub.Old then
+        item.Nick = free(section, (item.Text:gsub("%s", "")), owner, hub.Nicks)
+        hub.Nicks[item.Nick] = item
+    end
+    if kind == "toggle" or kind == "button" then
+        hub:Sign(item)
+    end
     if owner then
         item.Owner = owner
         table.insert(owner.Children, item)
@@ -302,6 +327,7 @@ local function add(section, kind, options, owner)
     end
     table.insert(section.Items, item)
     if kind == "toggle" and options.Key then
+        hub:DropKey(item)
         item.KeyItem = hub:Register("key", free(section, id .. "Key", owner), {
             Text = options.Text .. " Key",
             Default = options.Key == true and "None" or options.Key,
@@ -311,6 +337,7 @@ local function add(section, kind, options, owner)
         }, section, home and spot(section, over, home .. "Key"), home and spot(section, above, home .. "Key"))
     end
     if kind == "key" and options.Toggles then
+        hub:DropKey(options.Toggles)
         options.Toggles.KeyItem = item
     end
     hub:Signal("content")
@@ -396,7 +423,14 @@ local function prose(first, second)
             end
             return second
         end
-        return { Title = second ~= nil and first or nil, Body = second ~= nil and tostring(second) or first }
+        return {
+            Title = second ~= nil and first or nil,
+            Body = type(second) == "function" and second or second ~= nil and tostring(second) or first,
+        }
+    elseif type(first) == "function" then
+        second = type(second) == "table" and table.clone(second) or {}
+        second.Body = first
+        return second
     end
     return first
 end

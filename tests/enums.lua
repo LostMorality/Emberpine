@@ -1,4 +1,6 @@
 return {
+    Font = { ["SourceSans"] = 3, ["TitilliumWeb"] = 44, ["Unknown"] = 100 },
+    PreferredTextSize = { ["Medium"] = 1, ["Large"] = 2, ["Larger"] = 3, ["Largest"] = 4 },
     Material = { ["Plastic"] = 256, ["Wood"] = 512, ["WoodPlanks"] = 528 },
     ApplyStrokeMode = { ["Contextual"] = 0, ["Border"] = 1 },
     AutomaticSize = { ["None"] = 0, ["X"] = 1, ["Y"] = 2, ["XY"] = 3 },

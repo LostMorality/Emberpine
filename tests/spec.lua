@@ -351,6 +351,8 @@ test("settings tab: save, load, autoload, delete, share", function(fake, Emberpi
     hub:Set("Speed", 10)
     hub:Set("Emberpine.Code", code)
     fake.Step(1)
+    fake.Click(button("Use It"))
+    fake.Step(1)
     check(hub:Get("Speed") == 1 and hub.Config.Current == "Shared", "share code loads as its own config")
     hub:Set("Emberpine.Code", "junk")
     fake.Step(1)
@@ -1032,6 +1034,11 @@ end)
 for index, source in guide do
     test("guide example " .. index, function(fake, Emberpine)
         source = source:gsub("loadstring%(game:HttpGet%b()%)%(%)", "GuideEmberpine")
+        source = source:gsub("game:HttpGet%(link%)", "GuideCode")
+        fake.Env.GuideCode = 'local use = function() return GuideEmberpine end\nreturn use("main")\n'
+        fake.Env.loadstring = function(code)
+            return setfenv(assert(loadstring(code)), fake.Env)
+        end
         fake.Env.GuideEmberpine = Emberpine
         fake.Env.print = function() end
         local run = assert(loadstring(source, "guide" .. index))
@@ -1291,7 +1298,7 @@ end)
 test("a damaged settings file", function(fake, Emberpine)
     for index, look in
         {
-            '{"Size":"XL"}',
+            '{"Size":"XXL"}',
             '{"Key":"Nope"}',
             '{"Key":5}',
             '{"List":"yes"}',

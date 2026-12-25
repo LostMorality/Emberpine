@@ -13,12 +13,19 @@ local Attach = use("attach")
 local Settings = use("settings")
 local Section = use("section")
 local Dialog = use("dialog")
+local Safe = use("safe")
+local Level = use("level")
+local Fit = use("fit")
+local Back = use("back")
+local Data = use("data")
+local Menus = use("menus")
 
 local Hub = {}
 
 Hub.__index = Hub
 local live = {}
 local shared = { "Theme", "Accent", "Visibility", "Motion" }
+local sizes = { "S", "M", "L", "XL" }
 Hub.Guarded = "hub"
 
 local function running()
@@ -71,7 +78,7 @@ local function pressed(input)
     if kind == Enum.UserInputType.MouseButton2 or kind == Enum.UserInputType.MouseButton3 then
         return kind.Name
     end
-    return kind == Enum.UserInputType.Keyboard and input.KeyCode.Name or nil
+    return kind == Enum.UserInputType.Keyboard and input.KeyCode.Name or Util.PadKey(input)
 end
 
 local function look(saved)
@@ -86,10 +93,16 @@ local function look(saved)
         picked.Accent = saved.Accent
     end
     picked.Visibility = tonumber(saved.Visibility)
-    if saved.Size == "S" or saved.Size == "M" or saved.Size == "L" then
+    if table.find(sizes, saved.Size) then
         picked.Size = saved.Size
     end
     picked.Key = openKey(saved.Key)
+    if type(saved.Pause) == "string" and openKey(saved.Pause:match("^(%w+):%a+$")) then
+        picked.Pause = saved.Pause
+    end
+    if type(saved.Pins) == "table" then
+        picked.Pins = Config.Entries(saved.Pins, "boolean")
+    end
     for _, name in { "List", "Tips", "Messages", "Motion" } do
         if type(saved[name]) == "boolean" then
             picked[name] = saved[name]
@@ -104,7 +117,7 @@ local function look(saved)
     return picked
 end
 
-function Hub.new(options)
+function Hub.new(options, plain)
     if type(options) == "string" then
         options = { Title = options }
     end
@@ -141,14 +154,18 @@ function Hub.new(options)
         CloseList = {},
         Look = {},
         Panels = {},
+        Nicks = {},
+        Signs = {},
+        Old = plain == true,
+        Paused = false,
         Started = false,
         Closed = false,
         Open = options.StartHidden ~= true,
     }, Hub)
 
-    hub.Shut = function()
+    hub.Shut = Level.Cover(function()
         hub:Unload()
-    end
+    end)
     running()[id] = hub.Shut
 
     hub.Config = Config.new(hub, "Emberpine/" .. id)
@@ -171,14 +188,16 @@ function Hub.new(options)
         Theme = saved.Theme or Theme.Sets[options.Theme] and options.Theme or "Pine",
         Accent = saved.Accent,
         Visibility = math.clamp(saved.Visibility or tonumber(options.Visibility) or 100, 30, 100),
-        Size = saved.Size or table.find({ "S", "M", "L" }, options.Size) and options.Size or "M",
+        Size = saved.Size or table.find(sizes, options.Size) and options.Size or "M",
         Key = saved.Key or openKey(options.OpenKey) or "RightControl",
         List = if saved.List ~= nil then saved.List else options.SideList ~= false,
         Tips = saved.Tips ~= false,
         Messages = saved.Messages ~= false,
-        Motion = saved.Motion ~= false,
+        Motion = if saved.Motion ~= nil then saved.Motion else not Fit.Still(),
         Place = saved.Place,
         Dock = saved.Dock,
+        Pause = saved.Pause,
+        Pins = saved.Pins,
     }
     for name in options do
         if not table.find(known, name) then
@@ -190,8 +209,8 @@ function Hub.new(options)
         local near = Util.Closest(options.Theme, Theme.Order)
         hub:Warn(("there is no theme called %q.%s"):format(tostring(options.Theme), near and (" Did you mean %q?"):format(near) or ""))
     end
-    if options.Size ~= nil and options.Size ~= "S" and options.Size ~= "M" and options.Size ~= "L" then
-        hub:Warn('Size is "S", "M" or "L"')
+    if options.Size ~= nil and not table.find(sizes, options.Size) then
+        hub:Warn('Size is "S", "M", "L" or "XL"')
     end
     if options.OpenKey ~= nil and not openKey(options.OpenKey) then
         hub:Warn(("there is no key called %q, so the menu opens with %s"):format(tostring(options.OpenKey), hub.Look.Key))
@@ -223,10 +242,16 @@ function Hub.new(options)
         hub:Signal("look")
     end)
 
+    Safe.Listen(hub.Scope, function(name, problem)
+        hub:Log(("Skipped %s: %s"):format(name, problem))
+    end)
+    Fit.Start(hub)
+
     Tip.Attach(hub)
     Toast.Attach(hub)
     hub.Dock = Dock.new(hub)
     hub.Window = Window.new(hub)
+    Menus.Attach(hub)
 
     local function repaint()
         for _, item in hub.Order do
@@ -310,6 +335,9 @@ function Hub:Register(kind, id, options, place, home, alias)
         self.Items[id] = item
     end
     table.insert(self.Order, item)
+    if self.Paused and item.Value == true and item:Pausable() then
+        item.Value, item.Rest = false, true
+    end
     if self.Started then
         local waiting
         if id and options.Save ~= false then
@@ -355,6 +383,12 @@ function Hub:Touched(item)
         return
     end
     item:Redraw()
+    if item.Own then
+        self.Config:SetKey(item.Own, item:Saved())
+    end
+    if item.Kind == "key" and (item.Own or item.Options.Toggles) then
+        (item.Own or item.Options.Toggles):Refresh()
+    end
     if not self.Started then
         return
     end
@@ -390,11 +424,179 @@ function Hub:Apply(map, keep)
             end
         end
     end
+    for _, item in table.clone(self.Order) do
+        self:Bind(item)
+    end
     for _, item in self.Order do
         item:Refresh()
     end
     if self.Started then
         self:FireAll(changed)
+    end
+end
+
+function Hub:Sign(item)
+    if self.Old or item.Options.Menu == false then
+        return
+    end
+    local sign, count = item.Trail, 1
+    while self.Signs[sign] do
+        count += 1
+        sign = item.Trail .. "~" .. count
+    end
+    self.Signs[sign], item.Sign = item, sign
+    if self.Started then
+        local keys = self.Config.Keys
+        local index = self.Config:Match(keys, item)
+        for _, other in index and keys[index][1] == sign and table.clone(self.Order) or {} do
+            local key = other.KeyItem
+            if key and key.Own and key.Value ~= "None" and not self.Config:Match(keys, other) then
+                self:DropKey(other)
+            end
+        end
+        self:Bind(item)
+    end
+end
+
+function Hub:Keyed(item)
+    return item.Sign ~= nil and not item.Options.Confirm and (not item.KeyItem or item.KeyItem.Own ~= nil)
+end
+
+function Hub:Bind(item)
+    if not self:Keyed(item) then
+        return
+    end
+    local config = self.Config
+    local index = config:Match(config.Keys, item)
+    if not index then
+        self:DropKey(item)
+        return
+    end
+    local key = item.KeyItem or self:GiveKey(item)
+    key:Load(config.Keys[index][2])
+    if key.Value == "None" then
+        self:DropKey(item)
+    else
+        key:Refresh()
+    end
+end
+
+function Hub:GiveKey(item)
+    local toggles = item.Kind == "toggle"
+    local key = Item.new(self, "key", nil, {
+        Default = "None",
+        Mode = toggles and "Toggle" or nil,
+        Pressed = not toggles and function()
+            item:Press()
+        end or nil,
+        Save = false,
+        Text = item.Text .. " Key",
+        Toggles = toggles and item or nil,
+    })
+    key.Own, key.Place = item, item.Place
+    item.KeyItem = key
+    table.insert(self.Order, key)
+    return key
+end
+
+function Hub:DropKey(item)
+    local key = item.KeyItem
+    if not key or not key.Own then
+        return
+    end
+    item.KeyItem = nil
+    local at = table.find(self.Order, key)
+    if at then
+        table.remove(self.Order, at)
+    end
+    if key.Held then
+        item:Set(false)
+    end
+    item:Refresh()
+end
+
+function Hub:Rival(key)
+    if key.Value == "None" or self.Old then
+        return nil
+    end
+    if key.Id ~= "Emberpine.Key" and key.Value == self.Look.Key then
+        return "Open Menu"
+    end
+    for _, other in self.Order do
+        if other.Kind == "key" and other ~= key and other.Id ~= "Emberpine.Key" and other.Value == key.Value then
+            return (other.Options.Toggles or other.Own or other).Text
+        end
+    end
+    return nil
+end
+
+function Hub:Pinned(item)
+    if self.Old or item.Kind ~= "toggle" or item.Options.Risk then
+        return false
+    end
+    local pins = self.Look.Pins
+    local index = self.Config:Match(pins, item)
+    if index then
+        return pins[index][2]
+    end
+    return item.Options.Pin == true
+end
+
+function Hub:Pins()
+    local list, most = {}, Screen.Phone and 5 or 8
+    for _, item in self.Order do
+        if #list < most and self:Pinned(item) and item:Visible() then
+            table.insert(list, item)
+        end
+    end
+    return list, most
+end
+
+function Hub:Pin(item, on)
+    if on then
+        local list, most = self:Pins()
+        if #list >= most and not table.find(list, item) then
+            self:Say("The side list is full", ("It holds %d pins. Take one off first."):format(most))
+            return
+        end
+    end
+    local pins = self.Look.Pins
+    self:SetLook("Pins", Config.Put(pins, self.Config:Match(pins, item), item, on))
+end
+
+function Hub:Pause(on)
+    on = on ~= false
+    if self.Closed or self.Pausing or self.Paused == on then
+        return
+    end
+    self.Paused, self.Pausing = on, true
+    local list = {}
+    for _, item in self.Order do
+        if item.Kind == "toggle" and (on and item.Value == true or item.Rest) and item:Pausable() then
+            table.insert(list, item)
+            local key = item.KeyItem
+            if on and key and key.Held then
+                key.Held = nil
+            else
+                item.Rest = on or nil
+            end
+        end
+    end
+    for _, item in list do
+        if self.Closed then
+            return
+        end
+        item:Set(not on)
+        item:Refresh()
+    end
+    self.Pausing = nil
+    local switch = self.Items["Emberpine.Pause"]
+    if switch then
+        switch:Set(on)
+    end
+    self:Signal("marks")
+    if not self.Open and self.Started then
+        self:Say(on and "Paused" or "Not paused anymore", nil, "info", 2)
     end
 end
 
@@ -417,9 +619,7 @@ end
 
 function Hub:Call(name, run, ...)
     return task.spawn(function(...)
-        local ok, problem = xpcall(run, function(message)
-            return tostring(message) .. "\n" .. debug.traceback()
-        end, ...)
+        local ok, problem = Level.Trace(run, ...)
         if not ok then
             self:Log(name .. ": " .. problem)
         end
@@ -443,6 +643,7 @@ function Hub:Ready()
         end
     end
     self:FireAll(changed)
+    Back.Begin(self)
     self.Config:Flush()
     self:Signal("config")
     self:Signal("ready")
@@ -561,6 +762,9 @@ function Hub:Toggle(open)
         return
     end
     self.Open = open
+    if open then
+        Menus.Front(self)
+    end
     self:Signal("open")
 end
 
@@ -583,7 +787,7 @@ function Hub:Say(title, text, kind, seconds)
         title = options.Title or type(title) == "string" and title or self.Title
         text, kind, seconds = options.Text or options.Content, options.Kind, options.Time
     end
-    local muted = self.Closed or self.Look.Messages == false and kind ~= "bad"
+    local muted = self.Closed or self.Look.Messages == false and kind ~= "bad" and not (options and options.Always)
     return self.Toast:Push(title, text, kind, seconds, options, muted)
 end
 
@@ -622,6 +826,14 @@ function Hub:Record(text)
         table.remove(self.History, 1)
     end
     self:Signal("history")
+end
+
+function Hub:Run(name, run)
+    return Back.new(self, name, run)
+end
+
+function Hub:Data(defaults)
+    return Data.new(self, defaults)
 end
 
 function Hub:Attach(options)
@@ -710,6 +922,7 @@ function Hub:Unload()
     if self.Closed then
         return
     end
+    self.Closing = true
     if self.StartTimer then
         pcall(task.cancel, self.StartTimer)
     end
@@ -738,9 +951,10 @@ function Hub:Unload()
             end
         end
     end
+    Back.End(self)
     for _, listener in self.CloseList do
         task.spawn(function()
-            local ok, problem = pcall(listener)
+            local ok, problem = Level.Call(listener)
             if not ok then
                 warn("Emberpine: " .. tostring(problem))
             end

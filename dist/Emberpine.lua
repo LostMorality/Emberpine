@@ -11,10 +11,12 @@ end
 
 Modules.attach = function()
     local Scope = use("scope")
+    local Safe = use("safe")
     local Surface = use("surface")
     local Builder = use("builder")
     local Controls = use("controls")
     local Screen = use("screen")
+    local Level = use("level")
 
     local Attach = {}
     Attach.__index = Attach
@@ -96,7 +98,7 @@ Modules.attach = function()
                 if not target or not target:IsDescendantOf(game) then
                     self:Aim(options.To)
                     if options.Find then
-                        local ok, found = pcall(options.Find)
+                        local ok, found = Level.Call(options.Find)
                         if not ok and self.Problem ~= found then
                             self.Problem = found
                             hub:Log("Attach: " .. tostring(found))
@@ -328,7 +330,7 @@ Modules.attach = function()
         end
         follow(scope, object, place)
         if clip then
-            scope:Connect(clip:GetPropertyChangedSignal("CanvasPosition"), place)
+            Safe.Changed(scope, clip, "CanvasPosition", place)
             scope:Connect(clip:GetPropertyChangedSignal("AbsoluteSize"), place)
         end
         scope:Connect(object.Destroying, function()
@@ -357,13 +359,100 @@ Modules.attach = function()
     return Attach
 end
 
+Modules.back = function()
+    local Level = use("level")
+    local Job = use("jobs")
+
+    local Back = {}
+    Back.__index = Back
+    Back.Guarded = "background job"
+
+    local quiet = {}
+    quiet.__index = quiet
+
+    function quiet:Mark(state, text)
+        text = text ~= nil and tostring(text) or nil
+        local before = self.State
+        self.State, self.Status = state, text
+        if state == "problem" and before ~= "problem" and text then
+            self.Hub:Say(self.Text, text, "bad")
+        end
+    end
+
+    function quiet:Finish(text, bad)
+        self.Back:Stop()
+        if text then
+            self.Hub:Say(self.Text, text, bad and "bad" or "good")
+            self.Hub:Record(self.Text .. ": " .. text)
+        end
+    end
+
+    function Back.new(hub, name, run)
+        if type(name) ~= "string" or type(run) ~= "function" then
+            Level.Fail('Emberpine: Run needs a name and a function, like Hub:Run("Coins", function(job) end)')
+        end
+        local self = setmetatable({ Hub = hub, Run = run }, Back)
+        self.Item = setmetatable({ Hub = hub, Text = name, Options = {}, State = "on", Back = self }, quiet)
+        if hub.Closed then
+            self.Over = true
+            return self
+        end
+        hub.Backs = hub.Backs or {}
+        table.insert(hub.Backs, self)
+        if hub.Started then
+            task.defer(self.Start, self)
+        end
+        return self
+    end
+
+    function Back:Start()
+        if self.Over or self.Job or self.Hub.Closed then
+            return
+        end
+        self.Job = Job.new(self.Item)
+        self.Job.Once = true
+        self.Job:Start(self.Run)
+    end
+
+    function Back:Stop()
+        if self.Over then
+            return
+        end
+        self.Over = true
+        local at = table.find(self.Hub.Backs, self)
+        if at then
+            table.remove(self.Hub.Backs, at)
+        end
+        if self.Job then
+            self.Job:Stop()
+        end
+    end
+
+    function Back.Begin(hub)
+        for _, back in table.clone(hub.Backs or {}) do
+            back:Start()
+        end
+    end
+
+    function Back.End(hub)
+        for _, back in table.clone(hub.Backs or {}) do
+            back:Stop()
+        end
+    end
+
+    return Back
+end
+
 Modules.builder = function()
+    local Level = use("level")
+
     local Builder = { Budget = 0.002, Worst = 0 }
 
     local queue, first, last = {}, 1, 0
     local busy = false
 
     local function work()
+        Level.Raise()
         while first <= last do
             local started = os.clock()
             repeat
@@ -401,9 +490,102 @@ Modules.builder = function()
     return Builder
 end
 
+Modules.change = function()
+    local Level = use("level")
+    local Change = {}
+
+    local places = {}
+
+    local function write(object, property, value)
+        return pcall(function()
+            object[property] = value
+        end)
+    end
+
+    local function find(place, job)
+        for index, entry in place.Line do
+            if entry.Job == job then
+                return index, entry
+            end
+        end
+        return nil
+    end
+
+    local function drop(object, property, place, entry)
+        local at = table.find(place.Line, entry)
+        if not at then
+            return
+        end
+        local newest = at == #place.Line
+        table.remove(place.Line, at)
+        local under = place.Line[#place.Line]
+        if not under then
+            places[object][property] = nil
+            if next(places[object]) == nil then
+                places[object] = nil
+            end
+        end
+        if newest then
+            write(object, property, if under then under.Value else place.Old)
+        end
+    end
+
+    function Change.Put(job, object, property, value)
+        local kind = typeof(object)
+        if kind ~= "Instance" and kind ~= "table" or type(property) ~= "string" then
+            Level.Fail(
+                'Emberpine: Change needs an object, a property and a value, like job:Change(humanoid, "WalkSpeed", 50)'
+            )
+        end
+        if job.Scope.Dead then
+            return
+        end
+        local place = places[object] and places[object][property]
+        if not place then
+            local ok, old = pcall(function()
+                return object[property]
+            end)
+            if not ok then
+                Level.Fail("Emberpine: " .. tostring(old))
+            end
+            place = { Old = old, Line = {} }
+            places[object] = places[object] or {}
+            places[object][property] = place
+        end
+        local at, entry = find(place, job)
+        if at then
+            table.remove(place.Line, at)
+        else
+            entry = { Job = job, Change = true }
+            function entry.Disconnect()
+                drop(object, property, place, entry)
+            end
+        end
+        entry.Value = value
+        table.insert(place.Line, entry)
+        job.Scope:Add(entry)
+        local ok, problem = write(object, property, value)
+        if not ok and not (property == "Parent" and tostring(problem):find("locked", 1, true)) then
+            job.Scope:Remove(entry)
+            Level.Fail("Emberpine: " .. tostring(problem))
+        end
+    end
+
+    function Change.Back(scope)
+        for thing in table.clone(scope.Held) do
+            if type(thing) == "table" and rawget(thing, "Change") then
+                scope:Remove(thing)
+            end
+        end
+    end
+
+    return Change
+end
+
 Modules.config = function()
     local Env = use("env")
     local Util = use("util")
+    local Level = use("level")
 
     local Config = {}
     Config.__index = Config
@@ -417,6 +599,7 @@ Modules.config = function()
             Usable = Env.Files and hub.Options.Save ~= false,
             Unknown = {},
             Homes = {},
+            Keys = {},
             Meta = { Auto = true },
             Current = nil,
             State = "Not saved",
@@ -426,7 +609,7 @@ Modules.config = function()
             local path = ""
             for part in (folder .. "/configs"):gmatch("[^/]+") do
                 path = path == "" and part or path .. "/" .. part
-                if not isfolder(path) and not pcall(makefolder, path) then
+                if not Env.Folder(path) then
                     config.Usable = false
                     hub:Log("Could not make the config folder")
                     break
@@ -445,12 +628,12 @@ Modules.config = function()
         return config
     end
 
-    function Config:Read(path)
+    function Config:Read(path, good)
         for _, name in { path, path .. ".tmp", path .. ".bak" } do
             if Env.Has(name) then
                 local ok, text = pcall(readfile, name)
                 local value = ok and Env.Decode(text)
-                if value then
+                if value and (not good or good(value)) then
                     if name ~= path then
                         self.Hub:Log("Used the backup of " .. path)
                     end
@@ -528,7 +711,11 @@ Modules.config = function()
                 table.insert(values, { id:match("^[^\n]*"), value, home })
             end
         end
-        return { Format = format, Hub = self.Hub.Id, Version = self.Hub.Options.Version or 1, Values = values }
+        local pack = { Format = format, Hub = self.Hub.Id, Version = self.Hub.Options.Version or 1, Values = values }
+        if #self.Keys > 0 then
+            pack.Keys = table.clone(self.Keys)
+        end
+        return pack
     end
 
     local function follow(renamed, items, name)
@@ -542,17 +729,29 @@ Modules.config = function()
         return new ~= name and new or nil
     end
 
+    local function part(renamed, name)
+        local new = follow(renamed, {}, name)
+        for size = 1, new and 0 or #name:match("%d*$") do
+            local count = name:sub(-size)
+            local base = count ~= "1" and count:sub(1, 1) ~= "0" and follow(renamed, {}, name:sub(1, -size - 1))
+            if base then
+                return base .. count
+            end
+        end
+        return new
+    end
+
     local function inside(renamed, items, id)
         local parts = id:split(".")
         for index = 3, #parts - 1 do
-            parts[index] = follow(renamed, {}, parts[index]) or parts[index]
+            parts[index] = part(renamed, parts[index]) or parts[index]
         end
         local new = table.concat(parts, ".")
         if #parts > 2 and not items[new] then
             local last = parts[#parts]
             local base = last:match("^(.+)Key$")
-            local other = base and follow(renamed, {}, base)
-            local swap = follow(renamed, {}, last) or other and other .. "Key"
+            local other = base and part(renamed, base)
+            local swap = part(renamed, last) or other and other .. "Key"
             if swap then
                 parts[#parts] = swap
                 local full = table.concat(parts, ".")
@@ -562,8 +761,74 @@ Modules.config = function()
         return new ~= id and new or nil
     end
 
+    function Config:Match(list, item)
+        if not item.Sign then
+            return nil
+        end
+        local signs, renamed = self.Hub.Signs, self.Hub.Options.Renamed or {}
+        local name, items = item.Id, self.Hub.Items
+        if not name then
+            name, items = item.Nick, self.Hub.Nicks
+        end
+        for index, entry in list or {} do
+            if entry[1] == item.Sign then
+                return index
+            end
+        end
+        for index, entry in name and list or {} do
+            local id = entry[3]
+            local nick = id and id:match("^\n(.*)$")
+            if id and not signs[entry[1]] and (nick == nil) == (item.Id ~= nil) then
+                id = nick or id
+                if
+                    id == name
+                    or follow(renamed, items, id) == name
+                    or not items[id] and inside(renamed, items, id) == name
+                then
+                    return index
+                end
+            end
+        end
+        return nil
+    end
+
+    function Config.Put(list, index, item, value)
+        list = table.clone(list or {})
+        if value == nil then
+            if index then
+                table.remove(list, index)
+            end
+        else
+            local name = item.Id or item.Nick and "\n" .. item.Nick
+            list[index or #list + 1] = { item.Sign, value, Util.Valid(name) and name or nil }
+        end
+        return list
+    end
+
+    function Config.Entries(list, kind)
+        local good, seen = {}, {}
+        for _, entry in type(list) == "table" and list or {} do
+            if
+                type(entry) == "table"
+                and type(entry[1]) == "string"
+                and type(entry[2]) == kind
+                and not seen[entry[1]]
+                and #good < 2000
+            then
+                seen[entry[1]] = true
+                table.insert(good, { entry[1], entry[2], type(entry[3]) == "string" and entry[3] or nil })
+            end
+        end
+        return good
+    end
+
+    function Config:SetKey(item, value)
+        self.Keys = Config.Put(self.Keys, self:Match(self.Keys, item), item, value ~= "None" and value or nil)
+        self:Touch()
+    end
+
     function Config:Unpack(saved)
-        if type(saved) ~= "table" or type(saved.Values) ~= "table" then
+        if type(saved) ~= "table" or type(saved.Values) ~= "table" or type(saved.Hub) ~= "string" then
             return false, "That is not an Emberpine config"
         end
         if saved.Hub ~= self.Hub.Id then
@@ -573,7 +838,7 @@ Modules.config = function()
             return false, "That config needs a newer Emberpine"
         end
         local items, renamed = self.Hub.Items, self.Hub.Options.Renamed or {}
-        local map, homes, places, loose, groups, had = {}, {}, {}, {}, {}, {}
+        local map, homes, places, loose, groups, had, heirs = {}, {}, {}, {}, {}, {}, {}
         for _, item in self.Hub.Order do
             if item.Home and item.Value ~= nil and item.Options.Save ~= false then
                 for _, home in item.Alias ~= item.Home and { item.Home, item.Alias } or { item.Home } do
@@ -594,6 +859,10 @@ Modules.config = function()
                 local new = follow(renamed, items, id)
                 if new and items[id] and had[new] then
                     new = nil
+                end
+                local heir = new and items[id] and items[new]
+                if heir and heir.Sign and heir.Value ~= nil and heir.Options.Save ~= false then
+                    heirs[id] = heir
                 end
                 if not new and not items[id] then
                     local name = base and follow(renamed, items, base)
@@ -640,7 +909,69 @@ Modules.config = function()
                 places[id] = entry.Home
             end
         end
-        return true, map, places
+        local keys = Config.Entries(saved.Keys, "string")
+        for _, entry in keys do
+            local heir = entry[3] and heirs[entry[3]]
+            if heir then
+                entry[1], entry[3] = heir.Sign, heir.Id
+            end
+        end
+        return true, map, places, keys
+    end
+
+    function Config:Compare(map, keys)
+        local count, on = 0, {}
+        for _, item in self.Hub.Order do
+            if item.Value ~= nil and item.Options.Save ~= false then
+                local value = map[item.Id]
+                if value == nil then
+                    value = item.Default
+                end
+                local changes, after = item:Peek(value)
+                if changes then
+                    count += 1
+                    if item.Kind == "toggle" and after == true then
+                        table.insert(on, item)
+                    end
+                end
+            end
+            if self.Hub:Keyed(item) then
+                local mine, other = self:Match(self.Keys, item), self:Match(keys, item)
+                if (mine and self.Keys[mine][2]) ~= (other and keys[other][2]) then
+                    count += 1
+                end
+            end
+        end
+        return count, on
+    end
+
+    function Config:Keep()
+        return { Current = self.Current, Dirty = self.Dirty, Pack = self:Pack() }
+    end
+
+    function Config:Return(kept)
+        local flushed, trouble = self:Flush()
+        if not flushed then
+            return false, trouble
+        end
+        local ok, map, places, keys = self:Unpack(kept.Pack)
+        if not ok then
+            return false, map
+        end
+        self.Current, self.Dirty, self.Homes, self.Keys = kept.Current, false, places, keys
+        self.Hub:Apply(map)
+        if self.Hub.Closed then
+            return true
+        end
+        if not self.Current then
+            self:SetState(self.Usable and "Not saved" or "Cannot save")
+        elseif self.Meta.Auto ~= false or kept.Dirty then
+            self:Touch()
+        elseif not self.Dirty then
+            self:SetState("Saved")
+        end
+        self.Hub:Signal("config")
+        return true
     end
 
     function Config:Take(item)
@@ -729,11 +1060,11 @@ Modules.config = function()
         if not saved then
             return false, "That config is missing or broken"
         end
-        local ok, map, places = self:Unpack(saved)
+        local ok, map, places, keys = self:Unpack(saved)
         if not ok then
             return false, map
         end
-        self.Current, self.Dirty, self.Homes = name, false, places
+        self.Current, self.Dirty, self.Homes, self.Keys = name, false, places, keys
         self.Hub:Apply(map)
         if not self.Dirty then
             self:SetState("Saved")
@@ -819,9 +1150,9 @@ Modules.config = function()
         end
         local saved = self:Read(self:Path(name))
         if saved then
-            local ok, map, places = self:Unpack(saved)
+            local ok, map, places, keys = self:Unpack(saved)
             if ok then
-                self.Homes = places
+                self.Homes, self.Keys = places, keys
                 self.Current = name
                 self.State = "Saved"
                 return map
@@ -842,13 +1173,18 @@ Modules.config = function()
         return "EMBERPINE1 " .. Env.Encode(self:Pack())
     end
 
-    function Config:Import(code)
+    function Config:Open(code)
         local body = tostring(code):match("^%s*EMBERPINE1%s+(.+)$")
         local saved = body and Env.Decode(body)
         if not saved then
             return false, "That is not a share code"
         end
-        local ok, map, places = self:Unpack(saved)
+        local ok, map, places, keys = self:Unpack(saved)
+        return ok, map, places, keys, saved
+    end
+
+    function Config:Import(code)
+        local ok, map, places, keys, saved = self:Open(code)
         if not ok then
             return false, map
         end
@@ -870,13 +1206,15 @@ Modules.config = function()
             end
             self.Current, self.Dirty = name, false
         end
-        self.Homes = places
+        self.Homes, self.Keys = places, keys
         self.Hub:Apply(map)
         if self.Usable and not self.Hub.Closed then
             return self:Save()
         end
         return true
     end
+
+    Level.Wrap(Config, "new")
 
     return Config
 end
@@ -891,6 +1229,10 @@ Modules.controls = function()
     local Popup = use("popup")
     local Util = use("util")
     local Surface = use("surface")
+    local Safe = use("safe")
+    local Level = use("level")
+    local Guard = use("guard")
+    local Rowmenu = use("rowmenu")
 
     local Controls = {}
 
@@ -919,6 +1261,8 @@ Modules.controls = function()
         end
         if item.Locked then
             note = item.Locked ~= "true" and item.Locked or "Locked"
+        elseif item.Rest and not note then
+            note = "Paused"
         elseif item.State == "problem" then
             note, role = "! " .. (note or "Needs you"), "bad"
         end
@@ -954,6 +1298,7 @@ Modules.controls = function()
         scope.Hub.Tip.Bind(scope, frame, function()
             return item.Tip
         end)
+        Rowmenu.Bind(scope, item, label)
         scope.Frame = frame
         frame.Parent = parent
         return frame, label
@@ -963,7 +1308,7 @@ Modules.controls = function()
         local function view()
             refresh(item)
         end
-        item.Views[view] = true
+        item.Views[view] = scope.Frame or true
         scope:Add(function()
             item.Views[view] = nil
         end)
@@ -973,7 +1318,27 @@ Modules.controls = function()
     local function basic(frame, label, item)
         frame.Visible = item:Visible()
         label.Text = describe(item)
-        label.TextTransparency = item.Locked and 0.5 or 0
+        Safe.Put(label, "TextTransparency", item.Locked and 0.5 or 0)
+    end
+
+    local short = {
+        RightControl = "RCtrl",
+        LeftControl = "LCtrl",
+        RightShift = "RShift",
+        LeftShift = "LShift",
+        LeftAlt = "LAlt",
+        RightAlt = "RAlt",
+        Return = "Enter",
+        Unknown = "None",
+        MouseButton2 = "RMB",
+        MouseButton3 = "MMB",
+    }
+
+    local function rival(hub, item)
+        local other = hub:Rival(item)
+        if other then
+            hub:Say(short[item.Value] or Util.Pad(item.Value), "Also used by " .. other)
+        end
     end
 
     local function capture(scope, hub, item, button)
@@ -996,6 +1361,9 @@ Modules.controls = function()
                     if shared.EmberpineCapture == mine then
                         shared.EmberpineCapture = nil
                     end
+                    if item.Own and item.Value == "None" and item.Own.KeyItem == item then
+                        hub:DropKey(item.Own)
+                    end
                 end)
             end
         end
@@ -1003,7 +1371,7 @@ Modules.controls = function()
             if item.Locked or not mine.Live() then
                 finish()
                 item:Refresh()
-            elseif input.UserInputType == Enum.UserInputType.Keyboard then
+            elseif input.UserInputType == Enum.UserInputType.Keyboard or Util.PadKey(input) then
                 local name = input.KeyCode.Name
                 finish()
                 if name == "Backspace" or name == "Delete" then
@@ -1011,6 +1379,7 @@ Modules.controls = function()
                 elseif name ~= "Escape" and name ~= "Unknown" then
                     local same = item.Value == name
                     item:Set(name)
+                    rival(hub, item)
                     if same and item.Again then
                         item.Again()
                     end
@@ -1025,6 +1394,7 @@ Modules.controls = function()
             then
                 finish()
                 item:Set(input.UserInputType.Name)
+                rival(hub, item)
                 item:Refresh()
             elseif
                 input.UserInputType == Enum.UserInputType.MouseButton1
@@ -1035,20 +1405,15 @@ Modules.controls = function()
             end
         end)
         scope:Add(finish)
+        return true
     end
 
-    local short = {
-        RightControl = "RCtrl",
-        LeftControl = "LCtrl",
-        RightShift = "RShift",
-        LeftShift = "LShift",
-        LeftAlt = "LAlt",
-        RightAlt = "RAlt",
-        Return = "Enter",
-        Unknown = "None",
-        MouseButton2 = "RMB",
-        MouseButton3 = "MMB",
-    }
+    local function caption(key)
+        if key.Value == "None" then
+            return "No key"
+        end
+        return (key.Mode == "Hold" and "Hold " or "") .. (short[key.Value] or Util.Pad(key.Value))
+    end
 
     local function keyButton(scope, hub, item, parent, offset, small)
         local button = scope:Make("TextButton", {
@@ -1077,18 +1442,38 @@ Modules.controls = function()
                     item:SetMode(item.Mode == "Hold" and "Toggle" or "Hold")
                 end
             end)
+        end
+        if item.Mode or item.Own then
             hub.Tip.Bind(scope, button, function()
-                return item.Mode == "Hold" and "On while you hold the key. Right click to change."
-                    or "Press to switch. Right click for hold."
+                local other = hub:Rival(item)
+                local text = item.Mode == "Hold" and "On while you hold the key. Right click to change."
+                    or item.Mode and "Press to switch. Right click for hold."
+                    or "Press the key to use this button."
+                return other and text .. "\nAlso used by " .. other or text
             end)
         end
         watch(scope, item, function()
-            button.Text = short[item.Value] or item.Value == "None" and "No key" or item.Value
-            if item.Mode == "Hold" and item.Value ~= "None" then
-                button.Text = "Hold " .. button.Text
-            end
+            button.Text = caption(item)
         end)
         return button
+    end
+
+    local function chips(scope, hub, item, frame, offset)
+        local key, inner
+        return function()
+            if key ~= item.KeyItem then
+                key = item.KeyItem
+                if inner then
+                    inner:Sweep()
+                    inner, scope.Chip = nil, nil
+                end
+                if key and not Screen.Touch then
+                    inner = Scope.new(scope)
+                    scope.Chip = keyButton(inner, hub, key, frame, offset, true)
+                end
+            end
+            return inner and math.max(key.Mode == "Hold" and 104 or 66, #caption(key) * 8 + 16) or 0
+        end
     end
 
     local build = use("display")
@@ -1101,11 +1486,11 @@ Modules.controls = function()
         if big() and not main then
             width, height = 44, 26
         end
-        local room = UDim.new(0, width + 24 + (item.KeyItem and not Screen.Touch and 66 or 0))
+        local room = UDim.new(0, width + 24)
         local frame, label = row(scope, item, parent, order, room, "TextButton")
         if main then
-            label.TextSize = 21
-            label.FontFace = Scope.Bold
+            Safe.Put(label, "TextSize", 21)
+            Scope.Face(label, true)
             label.Size = UDim2.new(1, -room.Offset, 0, 62)
         end
         local lamp = Lamp.new(scope, {
@@ -1129,27 +1514,22 @@ Modules.controls = function()
             Size = UDim2.fromOffset((width - 8) // 2, height - 6),
         }, switch)
         local face = scope.Painted[#scope.Painted]
-        if item.KeyItem and not Screen.Touch then
-            keyButton(scope, hub, item.KeyItem, frame, width + 24, true)
-        end
+        local chip = chips(scope, hub, item, frame, width + 24)
         scope:Connect(frame.MouseEnter, function()
-            frame.BackgroundTransparency = main and 1 or 0
+            Safe.Put(frame, "BackgroundTransparency", main and 1 or 0)
         end)
         scope:Connect(frame.MouseLeave, function()
-            frame.BackgroundTransparency = 1
+            Safe.Put(frame, "BackgroundTransparency", 1)
         end)
         scope:Connect(frame.Activated, function()
-            if not item.Locked then
+            if not item.Locked and not hub.Holding then
                 item:Set(not item.Value)
             end
         end)
         local drawn
         watch(scope, item, function()
             basic(frame, label, item)
-            if item.KeyItem and not Screen.Touch then
-                label.Size =
-                    UDim2.new(1, -room.Offset - (item.KeyItem.Mode == "Hold" and 38 or 0), 0, label.Size.Y.Offset)
-            end
+            label.Size = UDim2.new(1, -room.Offset - chip(), 0, label.Size.Y.Offset)
             lamp(item.Value and item.State or "off")
             scope:Repaint(back, "BackgroundColor3", item.Value and "lamp" or "line")
             scope:Repaint(face, "BackgroundColor3", item.Value and "ink" or "dim")
@@ -1227,7 +1607,7 @@ Modules.controls = function()
                     return false
                 end
                 if page then
-                    page.ScrollingEnabled = false
+                    Safe.Put(page, "ScrollingEnabled", false)
                 end
                 move(input)
                 return true
@@ -1235,7 +1615,7 @@ Modules.controls = function()
             Move = move,
             Stop = function()
                 if page then
-                    page.ScrollingEnabled = true
+                    Safe.Put(page, "ScrollingEnabled", true)
                 end
             end,
         })
@@ -1261,7 +1641,7 @@ Modules.controls = function()
             local at = (item.Value - options.Min) / (options.Max - options.Min)
             fill.Size = UDim2.fromScale(at, 1)
             knob.Position = UDim2.fromScale(at, 0.5)
-            box.TextEditable = not item.Locked
+            Safe.Put(box, "TextEditable", not item.Locked)
             if not box:IsFocused() then
                 box.Text = item:Word(Util.Commas(item.Value) .. tostring(options.Unit or ""), item.Value)
             end
@@ -1307,9 +1687,13 @@ Modules.controls = function()
                 }, frame)
                 local rows = {}
                 local function draw()
-                    list.CanvasSize = UDim2.fromOffset(0, #shown * line)
+                    Safe.Put(list, "CanvasSize", UDim2.fromOffset(0, #shown * line))
                     none.Visible = #shown == 0
-                    local first = math.clamp(list.CanvasPosition.Y // step, 0, math.max(0, #shown - 1))
+                    local first = math.clamp(
+                        Safe.Read(list, "CanvasPosition", Vector2.zero).Y // step,
+                        0,
+                        math.max(0, #shown - 1)
+                    )
                     for index, entry in rows do
                         local value = shown[first + index]
                         entry.Button.Visible = value ~= nil
@@ -1319,9 +1703,9 @@ Modules.controls = function()
                             local on = item.Options.Many and item:Has(value) or item.Value == value
                             entry.Button.Position = UDim2.fromOffset(0, (first + index - 1) * line)
                             entry.Button.Text = value
-                            entry.Button.FontFace = on and Scope.Bold or Scope.Regular
+                            Scope.Face(entry.Button, on)
                             entry.Mark.Visible = on
-                            entry.Button.TextTransparency = full and not on and 0.6 or 0
+                            Safe.Put(entry.Button, "TextTransparency", full and not on and 0.6 or 0)
                         end
                     end
                 end
@@ -1344,10 +1728,10 @@ Modules.controls = function()
                         Size = UDim2.fromOffset(4, 14),
                     }, entry.Button)
                     pop:Connect(entry.Button.MouseEnter, function()
-                        entry.Button.BackgroundTransparency = 0
+                        Safe.Put(entry.Button, "BackgroundTransparency", 0)
                     end)
                     pop:Connect(entry.Button.MouseLeave, function()
-                        entry.Button.BackgroundTransparency = 1
+                        Safe.Put(entry.Button, "BackgroundTransparency", 1)
                     end)
                     pop:Connect(entry.Button.Activated, function()
                         local value = entry.Value
@@ -1380,7 +1764,7 @@ Modules.controls = function()
                     end)
                     rows[index] = entry
                 end
-                pop:Connect(list:GetPropertyChangedSignal("CanvasPosition"), draw)
+                Safe.Changed(pop, list, "CanvasPosition", draw)
                 local word = ""
                 local function filter()
                     values = item.Values
@@ -1406,7 +1790,7 @@ Modules.controls = function()
                     pop:Connect(find:GetPropertyChangedSignal("Text"), function()
                         word = find.Text:lower()
                         filter()
-                        list.CanvasPosition = Vector2.zero
+                        Safe.Put(list, "CanvasPosition", Vector2.zero)
                         draw()
                     end)
                 end
@@ -1467,11 +1851,11 @@ Modules.controls = function()
             end
             local display = item.Options.Display
             if display then
-                local ok, text = pcall(display, item)
+                local ok, text = Level.Call(display, item)
                 value = ok and text ~= nil and tostring(text) or value
             end
             button.Text = value == "" and (item.Options.Empty or "None") or value
-            button.TextTransparency = item.Locked and 0.5 or 0
+            Safe.Put(button, "TextTransparency", item.Locked and 0.5 or 0)
         end)
     end
 
@@ -1523,9 +1907,9 @@ Modules.controls = function()
                 basic(frame, label, item)
                 for value, button in buttons do
                     local on = value == item.Value
-                    button.BackgroundTransparency = on and 0 or 1
-                    button.FontFace = on and Scope.Bold or Scope.Regular
-                    button.TextTransparency = item.Locked and 0.5 or on and 0 or 0.3
+                    Safe.Put(button, "BackgroundTransparency", on and 0 or 1)
+                    Scope.Face(button, on)
+                    Safe.Put(button, "TextTransparency", item.Locked and 0.5 or on and 0 or 0.3)
                 end
             end
     end
@@ -1560,7 +1944,7 @@ Modules.controls = function()
         )
         local before
         scope:Connect(input.Focused, function()
-            input.TextTruncate = Enum.TextTruncate.None
+            Safe.Put(input, "TextTruncate", Enum.TextTruncate.None)
             input.Text = item.Kind == "number" and tostring(item.Value) or item.Value
             before = input.Text
         end)
@@ -1572,7 +1956,7 @@ Modules.controls = function()
             end)
         end
         scope:Connect(input.FocusLost, function()
-            input.TextTruncate = cut
+            Safe.Put(input, "TextTruncate", cut)
             if not item.Locked and input.Text ~= before then
                 write(input.Text)
             end
@@ -1580,7 +1964,7 @@ Modules.controls = function()
         end)
         watch(scope, item, function()
             basic(frame, label, item)
-            input.TextEditable = not item.Locked
+            Safe.Put(input, "TextEditable", not item.Locked)
             if not input:IsFocused() then
                 input.Text = read()
             end
@@ -1639,20 +2023,12 @@ Modules.controls = function()
         }, frame)
         local paint = scope.Painted[#scope.Painted]
         frame.Parent = parent
+        local chip = chips(scope, hub, item, frame, 0)
+        Rowmenu.Bind(scope, item, button)
         local function run()
-            local pressed = item.Options.Pressed
-            if not pressed or item.Locked then
-                return
+            if not hub.Holding then
+                item:Press()
             end
-            task.spawn(function()
-                local ok, problem = xpcall(pressed, function(message)
-                    return tostring(message) .. "\n" .. debug.traceback()
-                end, item)
-                if not ok then
-                    hub:Log(item.Text .. ": " .. problem)
-                    hub:Say(item.Text, "That did not work. See the log.", "bad")
-                end
-            end)
         end
         if item.Options.Confirm then
             local fill = scope:Make("Frame", {
@@ -1710,8 +2086,9 @@ Modules.controls = function()
         end)
         watch(scope, item, function()
             frame.Visible = item:Visible()
+            button.Size = UDim2.new(1, -chip(), 0, height)
             button.Text = item.Locked and Screen.Touch and item.Text .. "\n" .. reason() or item.Text
-            button.TextTransparency = item.Locked and 0.5 or 0
+            Safe.Put(button, "TextTransparency", item.Locked and 0.5 or 0)
         end)
     end
 
@@ -1778,12 +2155,12 @@ Modules.controls = function()
                 TextXAlignment = top,
             }, frame)
             local function draw()
-                square.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+                Safe.Put(square, "BackgroundColor3", Color3.fromHSV(h, 1, 1))
                 spot.Position = UDim2.fromScale(s, 1 - v)
                 hueDot.Position = UDim2.fromScale(h, 0.5)
                 if alpha then
                     alphaDot.Position = UDim2.fromScale(item.Alpha, 0.5)
-                    alphaColor.Color = ColorSequence.new(Theme.Colors.bg, item.Value)
+                    Safe.Put(alphaColor, "Color", ColorSequence.new(Theme.Colors.bg, item.Value))
                 end
                 if not hex:IsFocused() then
                     hex.Text = item:Saved()
@@ -1852,8 +2229,8 @@ Modules.controls = function()
         end)
         watch(scope, item, function()
             basic(frame, label, item)
-            swatch.BackgroundColor3 = item.Value
-            swatch.BackgroundTransparency = item.Alpha and 1 - item.Alpha or 0
+            Safe.Put(swatch, "BackgroundColor3", item.Value)
+            Safe.Put(swatch, "BackgroundTransparency", item.Alpha and 1 - item.Alpha or 0)
         end)
     end
 
@@ -1862,6 +2239,7 @@ Modules.controls = function()
     Controls.Build = build
     Controls.Big = big
     Controls.Basic = basic
+    Controls.Capture = capture
 
     function Controls.Draw(owner, item, parent, order, hub, page)
         local scope = Scope.new(owner)
@@ -1878,6 +2256,184 @@ Modules.controls = function()
     return Controls
 end
 
+Modules.data = function()
+    local Level = use("level")
+    local Env = use("env")
+
+    local Data = {}
+    Data.__index = Data
+    Data.Guarded = "data"
+
+    local allowed = "Use text, numbers, true or false, or tables of those."
+
+    local function copy(value, name, above)
+        local kind = typeof(value)
+        if kind == "boolean" then
+            return value
+        elseif kind == "string" then
+            if utf8.len(value) then
+                return value
+            end
+            return nil, ("%s has text with broken letters in it."):format(name)
+        elseif kind == "number" then
+            if value == value and math.abs(value) < math.huge then
+                return value
+            end
+            return nil, ("%s is not a real number."):format(name)
+        elseif kind ~= "table" or getmetatable(value) ~= nil then
+            return nil, ("%s is a %s. %s"):format(name, kind == "table" and "special table" or kind, allowed)
+        elseif above[value] then
+            return nil, ("%s has itself inside."):format(name)
+        end
+        above[value] = true
+        local made, count, high, words = {}, 0, 0, false
+        for key, entry in value do
+            count += 1
+            if type(key) == "number" and key >= 1 and key % 1 == 0 then
+                high = math.max(high, key)
+            elseif type(key) == "string" and utf8.len(key) then
+                words = true
+            else
+                return nil, ("%s has %s as a name. Use text for names."):format(name, tostring(key))
+            end
+            local kept, problem = copy(entry, name .. "." .. tostring(key), above)
+            if problem then
+                return nil, problem
+            end
+            made[key] = kept
+        end
+        above[value] = nil
+        if high > 0 and (words or high ~= count) then
+            return nil,
+                ("%s mixes a list with names or has gaps. Use a full list, or text for every name."):format(name)
+        end
+        return made
+    end
+
+    local function named(name)
+        if type(name) ~= "string" or not utf8.len(name) then
+            Level.Fail('Emberpine: saved data needs a name first, like :Get("Coins")')
+        end
+    end
+
+    local function good(saved)
+        return type(saved.Values) == "table"
+    end
+
+    function Data.new(hub, defaults)
+        if defaults ~= nil and type(defaults) ~= "table" then
+            Level.Fail("Emberpine: Data needs a table, like Hub:Data({ Coins = 0 })")
+        end
+        local plain, problem = copy(defaults or {}, "Data", {})
+        if problem or #plain > 0 then
+            Level.Fail("Emberpine: " .. (problem or "Data needs names, like Hub:Data({ Coins = 0 })"))
+        end
+        local self = hub.Store
+        if self then
+            for name, value in plain do
+                self.Defaults[name] = value
+            end
+            return self
+        end
+        self =
+            setmetatable({ Hub = hub, Defaults = plain, Values = {}, Path = hub.Config.Folder .. "/data.json" }, Data)
+        hub.Store = self
+        if hub.Closed then
+            self.Over = true
+            return self
+        end
+        if hub.Config.Usable then
+            local saved = hub.Config:Read(self.Path, good)
+            if saved then
+                self.Values = saved.Values
+            elseif Env.Has(self.Path) then
+                hub:Log("The saved data is broken, so it starts over")
+            end
+        end
+        if Env.Player and Env.Player.OnTeleport then
+            hub.Scope:Connect(Env.Player.OnTeleport, function()
+                self:Flush()
+            end)
+        end
+        hub.Scope:Add(function()
+            self:Flush()
+            self.Over = true
+        end)
+        return self
+    end
+
+    function Data:Get(name)
+        named(name)
+        local value = self.Values[name]
+        if value == nil then
+            value = self.Defaults[name]
+        end
+        return (copy(value, name, {}))
+    end
+
+    function Data:Put(name, value)
+        if type(value) ~= "table" and self.Values[name] == value then
+            return
+        end
+        self.Values[name] = value
+        if self.Over or not self.Hub.Config.Usable then
+            return
+        end
+        self.Dirty = true
+        if not self.Timer then
+            self.Timer = task.delay(1, function()
+                self.Timer = nil
+                self:Flush()
+            end)
+        end
+    end
+
+    function Data:Set(name, value)
+        named(name)
+        local kept, problem
+        if value ~= nil then
+            kept, problem = copy(value, name, {})
+            if problem then
+                Level.Fail("Emberpine: cannot save this. " .. problem)
+            end
+        end
+        self:Put(name, kept)
+    end
+
+    function Data:Add(name, amount)
+        named(name)
+        local now = self:Get(name)
+        now = if now == nil then 0 else now
+        amount = if amount == nil then 1 else amount
+        if type(now) ~= "number" or type(amount) ~= "number" then
+            Level.Fail(
+                ("Emberpine: Add only works with numbers, and %s is a %s"):format(
+                    name,
+                    type(if type(now) ~= "number" then now else amount)
+                )
+            )
+        end
+        local kept, problem = copy(now + amount, name, {})
+        if problem then
+            Level.Fail("Emberpine: cannot save this. " .. problem)
+        end
+        self:Put(name, kept)
+        return kept
+    end
+
+    function Data:Flush()
+        if self.Timer then
+            pcall(task.cancel, self.Timer)
+            self.Timer = nil
+        end
+        if self.Dirty and not self.Over then
+            self.Dirty = not self.Hub.Config:Write(self.Path, { Format = 1, Values = self.Values })
+        end
+    end
+
+    return Data
+end
+
 Modules.dialog = function()
     local Env = use("env")
     local Scope = use("scope")
@@ -1885,6 +2441,7 @@ Modules.dialog = function()
     local Surface = use("surface")
     local Job = use("jobs")
     local Util = use("util")
+    local Level = use("level")
 
     local Dialog = {}
 
@@ -1909,6 +2466,10 @@ Modules.dialog = function()
             Position = UDim2.fromScale(0.5, 0.5),
         }, back)
         Surface.Scale(hub, scope, frame)
+        hub.Cards = (hub.Cards or 0) + 1
+        scope:Add(function()
+            hub.Cards -= 1
+        end)
         scope:Make("UIListLayout", { Padding = UDim.new(0, 8) }, frame)
         scope:Make("TextLabel", {
             AutomaticSize = tall,
@@ -2016,6 +2577,11 @@ Modules.dialog = function()
         end)
         if job then
             job:Add(drop)
+            owner.Asking += 1
+            scope:Add(function()
+                owner.Asking -= 1
+                owner.Seen = os.clock()
+            end)
         end
         return coroutine.yield()
     end
@@ -2048,7 +2614,7 @@ Modules.dialog = function()
         end
         local path = hub.Config.Folder .. "/key.txt"
         local function good(key)
-            local ok, result = pcall(options.Check, key)
+            local ok, result = Level.Call(options.Check, key)
             if not ok then
                 hub:Log("Key: " .. tostring(result))
             end
@@ -2112,6 +2678,7 @@ Modules.display = function()
     local Util = use("util")
     local Icons = use("icons")
     local Surface = use("surface")
+    local Safe = use("safe")
 
     local build = {}
 
@@ -2207,7 +2774,9 @@ Modules.display = function()
             TextWrapped = true,
             TextXAlignment = Enum.TextXAlignment.Left,
         }, frame)
-        button.FontFace = Font.new("rbxasset://fonts/families/RobotoMono.json")
+        pcall(function()
+            button.FontFace = Font.new("rbxasset://fonts/families/RobotoMono.json")
+        end)
         scope:Connect(button.Activated, function()
             hub:Say(
                 Env.Copy(Util.Body(item.Options.Body) or item.Text) and "Copied" or "This executor cannot copy",
@@ -2374,7 +2943,7 @@ Modules.display = function()
                     local gap = b - a
                     line.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
                     line.Size = UDim2.fromOffset(gap.Magnitude + 1, 2)
-                    line.Rotation = math.deg(math.atan2(gap.Y, gap.X))
+                    Safe.Put(line, "Rotation", math.deg(math.atan2(gap.Y, gap.X)))
                     line.Visible = true
                 elseif line then
                     line.Visible = false
@@ -2398,7 +2967,7 @@ Modules.display = function()
             SortOrder = Enum.SortOrder.LayoutOrder,
         }, frame)
         Screen.Watch(scope, function()
-            grid.CellSize = cell()
+            Safe.Put(grid, "CellSize", cell())
         end)
         local cells = {}
         for index, name in names do
@@ -2464,7 +3033,7 @@ Modules.display = function()
         local head = line(2, 26)
         for column, name in columns do
             head.Cells[column].Text = name
-            head.Cells[column].TextSize = 16
+            Safe.Put(head.Cells[column], "TextSize", 16)
             scope:Repaint(head.Paints[column], "TextColor3", "dim")
         end
         scope:Make(
@@ -2508,7 +3077,7 @@ Modules.display = function()
                             text = item.Options.Empty or "No data"
                         end
                         cell.Text = text == nil and "" or tostring(text)
-                        cell.FontFace = best and Scope.Bold or Scope.Regular
+                        Scope.Face(cell, best)
                         scope:Repaint(
                             drawn.Paints[column],
                             "TextColor3",
@@ -2600,7 +3169,7 @@ Modules.display = function()
             frame.Visible = item:Visible()
             local name = item.Options.Image
             local image = Icons.Find(name)
-            picture.Image = image or ""
+            Safe.Put(picture, "Image", image or "")
             if not image and name ~= nil and name ~= "" and name ~= warned then
                 warned = name
                 local near = Icons.Near(tostring(name))
@@ -2623,7 +3192,7 @@ Modules.display = function()
             Size = UDim2.new(1, 0, 0, item.Options.Height or 150),
         }, frame)
         local camera = scope:Make("Camera", { FieldOfView = 40 }, view)
-        view.CurrentCamera = camera
+        Safe.Put(view, "CurrentCamera", camera)
         local shown, copy, middle, away
         local angle = 0.6
         local function aim()
@@ -2672,7 +3241,7 @@ Modules.display = function()
             copy.Parent = view
             aim()
         end)
-        if item.Options.Spin then
+        if item.Options.Spin and Env.Run then
             scope:Connect(Env.Run.Heartbeat, function(step)
                 if copy and Surface.Shown(hub, frame) then
                     angle += step * 0.6
@@ -2755,9 +3324,9 @@ Modules.display = function()
             list.Size = UDim2.new(1, 0, 0, math.min(count, 6) * line)
         end
         local function fade(row)
-            row.Label.TextTransparency = item.Locked and 0.5 or 0
+            Safe.Put(row.Label, "TextTransparency", item.Locked and 0.5 or 0)
             for _, button in row.Buttons do
-                button.TextTransparency = item.Locked and 0.5 or 0
+                Safe.Put(button, "TextTransparency", item.Locked and 0.5 or 0)
             end
         end
         local function drop(player)
@@ -2871,6 +3440,8 @@ Modules.dock = function()
     local Lamp = use("lamp")
     local Util = use("util")
     local Theme = use("theme")
+    local Safe = use("safe")
+    local Menus = use("menus")
 
     local Dock = {}
     Dock.__index = Dock
@@ -2879,7 +3450,7 @@ Modules.dock = function()
 
     function Dock.new(hub)
         local self = setmetatable({ Hub = hub, Rows = {} }, Dock)
-        for _, name in { "open", "marks", "look", "ready" } do
+        for _, name in { "open", "marks", "look", "ready", "content" } do
             hub:Listen(name, hub.Scope, function()
                 self:Update()
             end)
@@ -2936,8 +3507,19 @@ Modules.dock = function()
         hub.Tip.Bind(scope, head, function()
             return "Click to open the menu. Drag to move this."
         end)
+        self:Grab(scope, head, function()
+            hub:Toggle(true)
+        end)
+        scope:Connect(frame:GetPropertyChangedSignal("AbsoluteSize"), function()
+            self:Place()
+        end)
+        frame.Parent = hub.Gui
+    end
+
+    function Dock:Grab(scope, object, tap)
+        local hub, frame = self.Hub, self.Frame
         local from, start, moved
-        Pointer.Drag(scope, head, {
+        Pointer.Drag(scope, object, {
             Start = function(input)
                 from, start, moved = input.Position, frame.Position, false
                 self.Dragging = true
@@ -2959,14 +3541,10 @@ Modules.dock = function()
                 if moved then
                     hub:SetLook("Dock", { X = frame.Position.X.Offset, Y = frame.Position.Y.Offset })
                 elseif not lost then
-                    hub:Toggle(true)
+                    tap()
                 end
             end,
         })
-        scope:Connect(frame:GetPropertyChangedSignal("AbsoluteSize"), function()
-            self:Place()
-        end)
-        frame.Parent = hub.Gui
     end
 
     function Dock:Place()
@@ -2981,7 +3559,76 @@ Modules.dock = function()
         if x < 420 and y < 260 and not hub.Look.Dock then
             y = math.min(270, area.Y - size.Y - 6)
         end
+        if not hub.Look.Dock then
+            x, y = Menus.Stack(hub, x, y, size.X, size.Y)
+        end
         frame.Position = UDim2.fromOffset(math.round(x), math.round(y))
+        self:Tell()
+    end
+
+    function Dock:Tell()
+        local frame = self.Frame
+        local at, size = frame.Position, frame.AbsoluteSize
+        local now = frame.Visible and ("%d %d %d %d"):format(at.X.Offset, at.Y.Offset, size.X, size.Y) or ""
+        if self.Told ~= now then
+            self.Told = now
+            Menus.Shifted(self.Hub)
+        end
+    end
+
+    function Dock:Row(item, pinned)
+        local hub = self.Hub
+        local scope = Scope.new(self.Scope)
+        local row = { Scope = scope, Pinned = pinned }
+        row.Label = scope:Make(pinned and "TextButton" or "TextLabel", {
+            AutomaticSize = tall,
+            BackgroundTransparency = 1,
+            Pad = { 4, pinned and 50 or 10, 6, 16 },
+            Paint = { TextColor3 = "text" },
+            RichText = true,
+            Size = UDim2.new(1, 0, 0, pinned and Screen.Touch and 46 or 30),
+            TextSize = 16,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, self.Frame)
+        row.Paint = scope.Painted[#scope.Painted]
+        row.Lamp = Lamp.new(
+            scope,
+            { Corner = 2, Position = UDim2.fromOffset(-16, 3), Size = UDim2.new(0, 4, 1, -4) },
+            row.Label
+        )
+        if pinned then
+            local switch = scope:Make("Frame", {
+                AnchorPoint = Vector2.new(1, 0.5),
+                Corner = 5,
+                Name = "Switch",
+                Paint = { BackgroundColor3 = "line" },
+                Position = UDim2.new(1, 40, 0.5, 1),
+                Size = UDim2.fromOffset(28, 16),
+            }, row.Label)
+            local back = scope.Painted[#scope.Painted]
+            local knob = scope:Make("Frame", {
+                AnchorPoint = Vector2.new(0, 0.5),
+                Corner = 3,
+                Paint = { BackgroundColor3 = "dim" },
+                Size = UDim2.fromOffset(10, 10),
+            }, switch)
+            local face = scope.Painted[#scope.Painted]
+            function row.Show(on)
+                scope:Repaint(back, "BackgroundColor3", on and "lamp" or "line")
+                scope:Repaint(face, "BackgroundColor3", on and "ink" or "dim")
+                knob.Position = UDim2.new(0, on and 15 or 3, 0.5, 0)
+            end
+            self:Grab(scope, row.Label, function()
+                if not item.Locked then
+                    item:Set(not item.Value)
+                end
+            end)
+            hub.Tip.Bind(scope, row.Label, function()
+                return item.Tip
+            end)
+        end
+        return row
     end
 
     function Dock:Update()
@@ -2989,11 +3636,24 @@ Modules.dock = function()
         if hub.Closed or not Screen.Ready then
             return
         end
-        local active = hub.Look.List and hub:Active() or {}
-        local show = not hub.Open and hub.Started and (#active > 0 or Env.Input.TouchEnabled)
+        local list, pinned = {}, {}
+        for _, item in hub.Look.List and hub:Pins() or {} do
+            table.insert(list, item)
+            pinned[item] = true
+        end
+        local active = {}
+        for _, item in hub.Look.List and hub:Active() or {} do
+            if not pinned[item] then
+                table.insert(active, item)
+            end
+        end
+        local show = not hub.Open
+            and hub.Started
+            and (#list + #active > 0 or Safe.Read(Env.Input, "TouchEnabled", false))
         if not show then
             if self.Frame then
                 self.Frame.Visible = false
+                self:Tell()
             end
             return
         end
@@ -3007,32 +3667,22 @@ Modules.dock = function()
             end
             return (a.Since or 0) < (b.Since or 0)
         end)
-        for index, item in active do
-            if index > most then
-                break
-            end
+        most = #list > 0 and math.max(most, #list + (Screen.Phone and 1 or 2)) or most
+        table.move(active, 1, math.min(#active, most - #list), #list + 1, list)
+        for index, item in list do
             seen[item] = true
             local row = self.Rows[item]
+            if row and row.Pinned ~= pinned[item] then
+                row.Scope:Sweep()
+                row = nil
+            end
             if not row then
-                local scope = Scope.new(self.Scope)
-                row = { Scope = scope }
-                row.Label = scope:Make("TextLabel", {
-                    AutomaticSize = tall,
-                    Pad = { 4, 10, 6, 16 },
-                    Paint = { TextColor3 = "text" },
-                    RichText = true,
-                    Size = UDim2.new(1, 0, 0, 30),
-                    TextSize = 16,
-                    TextWrapped = true,
-                }, self.Frame)
-                row.Lamp = Lamp.new(
-                    scope,
-                    { Corner = 2, Position = UDim2.fromOffset(-16, 3), Size = UDim2.new(0, 4, 1, -4) },
-                    row.Label
-                )
+                row = self:Row(item, pinned[item])
                 self.Rows[item] = row
             end
-            row.Label.LayoutOrder = item.State == "problem" and index - 1000 or index
+            row.Scope:Repaint(row.Paint, "TextColor3", (item.Value or not pinned[item]) and "text" or "dim")
+            Safe.Put(row.Label, "TextTransparency", item.Locked and pinned[item] and 0.5 or 0)
+            Safe.Put(row.Label, "LayoutOrder", item.State == "problem" and not pinned[item] and index - 1000 or index)
             local note = (not Screen.Phone or item.State == "problem") and item.Status or nil
             row.Label.Text = Util.Escape(item.Text)
                 .. (
@@ -3043,7 +3693,10 @@ Modules.dock = function()
                         )
                     or ""
                 )
-            row.Lamp(item.State)
+            row.Lamp(item.Value and item.State or "off")
+            if row.Show then
+                row.Show(item.Value)
+            end
         end
         for item, row in table.clone(self.Rows) do
             if not seen[item] then
@@ -3059,30 +3712,59 @@ Modules.dock = function()
 end
 
 Modules.env = function()
-    local ref = cloneref or function(object)
-        return object
-    end
-
-    local function service(name)
-        return ref(game:GetService(name))
-    end
-
-    local Env = {
-        Players = service("Players"),
-        Input = service("UserInputService"),
-        Text = service("TextService"),
-        Tween = service("TweenService"),
-        Http = service("HttpService"),
-        Gui = service("GuiService"),
-        Run = service("RunService"),
-        Teleport = service("TeleportService"),
-        Shared = getgenv and getgenv() or _G,
-        Files = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function" and type(
-            makefolder
-        ) == "function" and type(isfolder) == "function",
+    local names = {
+        Players = "Players",
+        Input = "UserInputService",
+        Text = "TextService",
+        Tween = "TweenService",
+        Http = "HttpService",
+        Gui = "GuiService",
+        Run = "RunService",
+        Teleport = "TeleportService",
     }
 
-    Env.Player = Env.Players.LocalPlayer
+    local function service(name)
+        local ok, found = pcall(function()
+            return game:GetService(name)
+        end)
+        if not ok or not found then
+            return nil
+        end
+        local copied, copy = pcall(function()
+            return cloneref(found)
+        end)
+        return copied and typeof(copy) == typeof(found) and copy or found
+    end
+
+    local Env = setmetatable({}, {
+        __index = function(self, key)
+            local value
+            if names[key] then
+                value = service(names[key]) or false
+            elseif key == "Player" then
+                value = self.Players and self.Players.LocalPlayer or nil
+            elseif key == "Files" then
+                value = type(writefile) == "function"
+                    and type(readfile) == "function"
+                    and type(isfile) == "function"
+                    and type(makefolder) == "function"
+                    and self.Http ~= false
+            elseif key == "Shared" then
+                local ok, shared = pcall(function()
+                    return getgenv()
+                end)
+                value = ok and type(shared) == "table" and shared
+                    or type(_G) == "table" and not table.isfrozen(_G) and _G
+                    or {}
+            end
+            if value ~= nil then
+                rawset(self, key, value)
+            end
+            return value
+        end,
+    })
+
+    Env.Service = service
 
     function Env.Root()
         local ok, holder = pcall(function()
@@ -3096,7 +3778,7 @@ Modules.env = function()
 
     function Env.Place(gui)
         local ok = pcall(function()
-            gui.Parent = Env.Root()
+            gui.Parent = assert(Env.Root(), "no place for the menu")
         end)
         if not ok then
             gui.Parent = Env.Player:WaitForChild("PlayerGui")
@@ -3104,7 +3786,11 @@ Modules.env = function()
     end
 
     function Env.Name()
-        return Env.Http:GenerateGUID(false):gsub("%-", ""):sub(1, math.random(9, 16))
+        local made = {}
+        for index = 1, math.random(9, 16) do
+            made[index] = ("%x"):format(math.random(0, 15))
+        end
+        return table.concat(made)
     end
 
     function Env.Copy(text)
@@ -3126,6 +3812,16 @@ Modules.env = function()
             return chat.IsFocused
         end)
         return ok and focused == true
+    end
+
+    function Env.Folder(path)
+        local ok, found = pcall(function()
+            return isfolder(path)
+        end)
+        if ok and found == true then
+            return true
+        end
+        return (pcall(makefolder, path)) or not ok
     end
 
     function Env.Has(path)
@@ -3151,8 +3847,113 @@ Modules.env = function()
     return Env
 end
 
+Modules.fit = function()
+    local Env = use("env")
+    local Safe = use("safe")
+    local Theme = use("theme")
+
+    local Fit = { Scales = setmetatable({}, { __mode = "k" }) }
+
+    local capped = setmetatable({}, { __mode = "k" })
+    local waiting = {}
+    local busy = false
+    local text = { TextLabel = true, TextButton = true, TextBox = true }
+
+    function Fit.Big()
+        local ok, big = pcall(function()
+            return Env.Gui.PreferredTextSize.Name ~= "Medium"
+        end)
+        return ok and big
+    end
+
+    function Fit.Still()
+        local ok, still = pcall(function()
+            return Env.Gui.ReducedMotionEnabled
+        end)
+        return ok and still == true
+    end
+
+    local function cap(object, big)
+        local limit = capped[object]
+        local ok, size, grows = pcall(function()
+            local way = object.AutomaticSize
+            return object.TextSize, way == Enum.AutomaticSize.Y or way == Enum.AutomaticSize.XY
+        end)
+        if not big or not ok or grows then
+            if limit then
+                limit:Destroy()
+                capped[object] = nil
+            end
+            return
+        end
+        local step = object.Parent
+        while step and step.ClassName ~= "ScreenGui" do
+            size *= Fit.Scales[step] and Safe.Read(Fit.Scales[step], "Scale", 1) or 1
+            step = step.Parent
+        end
+        if not limit then
+            limit = Safe.New("UITextSizeConstraint")
+            capped[object] = limit
+        end
+        Safe.Put(limit, "MaxTextSize", math.max(1, math.round(size)))
+        limit.Parent = object
+    end
+
+    local function flush()
+        local list, big = waiting, Fit.Big()
+        waiting, busy = {}, false
+        for object in list do
+            if object.Parent then
+                cap(object, big)
+            end
+        end
+    end
+
+    local function later()
+        if not busy then
+            busy = true
+            task.defer(flush)
+        end
+    end
+
+    function Fit.Add(object)
+        if Fit.Big() then
+            waiting[object] = true
+            later()
+        end
+    end
+
+    function Fit.All()
+        for scope in Theme.Scopes do
+            for object in scope.Made do
+                if typeof(object) == "Instance" and text[object.ClassName] then
+                    waiting[object] = true
+                end
+            end
+        end
+        later()
+    end
+
+    function Fit.Start(hub)
+        if next(capped) or Fit.Big() then
+            Fit.All()
+        end
+        hub:Listen("look", hub.Scope, function()
+            if Fit.Big() then
+                Fit.All()
+            end
+        end)
+        if Env.Gui then
+            Safe.Changed(hub.Scope, Env.Gui, "PreferredTextSize", Fit.All)
+        end
+    end
+
+    return Fit
+end
+
 Modules.guard = function()
     local Util = use("util")
+    local Level = use("level")
 
     local Guard = {}
 
@@ -3173,7 +3974,7 @@ Modules.guard = function()
             if real[first] ~= object then
                 error("Emberpine: call it with a colon, like :Text(...)", 2)
             end
-            return Guard.Wrap(object:TextBox(...))
+            return Guard.Wrap(Level.Run(object.TextBox, object, ...))
         end
         return setmetatable({}, {
             __call = make,
@@ -3234,7 +4035,12 @@ Modules.guard = function()
                         for index = 1, given.n do
                             given[index] = Guard.Raw(given[index])
                         end
-                        local results = table.pack(value(object, table.unpack(given, 1, given.n)))
+                        local results
+                        if Level.Low() then
+                            results = table.pack(Level.Run(value, object, table.unpack(given, 1, given.n)))
+                        else
+                            results = table.pack(value(object, table.unpack(given, 1, given.n)))
+                        end
                         for index = 1, results.n do
                             results[index] = Guard.Wrap(results[index])
                         end
@@ -3253,6 +4059,9 @@ Modules.guard = function()
                 return Guard.Wrap(value)
             end,
             __newindex = function(_, key, value)
+                if Level.Low() then
+                    Level.Note(Level.Low(), value)
+                end
                 object[key] = value
             end,
             __tostring = function()
@@ -3283,12 +4092,19 @@ Modules.hub = function()
     local Settings = use("settings")
     local Section = use("section")
     local Dialog = use("dialog")
+    local Safe = use("safe")
+    local Level = use("level")
+    local Fit = use("fit")
+    local Back = use("back")
+    local Data = use("data")
+    local Menus = use("menus")
 
     local Hub = {}
 
     Hub.__index = Hub
     local live = {}
     local shared = { "Theme", "Accent", "Visibility", "Motion" }
+    local sizes = { "S", "M", "L", "XL" }
     Hub.Guarded = "hub"
 
     local function running()
@@ -3341,7 +4157,7 @@ Modules.hub = function()
         if kind == Enum.UserInputType.MouseButton2 or kind == Enum.UserInputType.MouseButton3 then
             return kind.Name
         end
-        return kind == Enum.UserInputType.Keyboard and input.KeyCode.Name or nil
+        return kind == Enum.UserInputType.Keyboard and input.KeyCode.Name or Util.PadKey(input)
     end
 
     local function look(saved)
@@ -3356,10 +4172,16 @@ Modules.hub = function()
             picked.Accent = saved.Accent
         end
         picked.Visibility = tonumber(saved.Visibility)
-        if saved.Size == "S" or saved.Size == "M" or saved.Size == "L" then
+        if table.find(sizes, saved.Size) then
             picked.Size = saved.Size
         end
         picked.Key = openKey(saved.Key)
+        if type(saved.Pause) == "string" and openKey(saved.Pause:match("^(%w+):%a+$")) then
+            picked.Pause = saved.Pause
+        end
+        if type(saved.Pins) == "table" then
+            picked.Pins = Config.Entries(saved.Pins, "boolean")
+        end
         for _, name in { "List", "Tips", "Messages", "Motion" } do
             if type(saved[name]) == "boolean" then
                 picked[name] = saved[name]
@@ -3374,7 +4196,7 @@ Modules.hub = function()
         return picked
     end
 
-    function Hub.new(options)
+    function Hub.new(options, plain)
         if type(options) == "string" then
             options = { Title = options }
         end
@@ -3411,14 +4233,18 @@ Modules.hub = function()
             CloseList = {},
             Look = {},
             Panels = {},
+            Nicks = {},
+            Signs = {},
+            Old = plain == true,
+            Paused = false,
             Started = false,
             Closed = false,
             Open = options.StartHidden ~= true,
         }, Hub)
 
-        hub.Shut = function()
+        hub.Shut = Level.Cover(function()
             hub:Unload()
-        end
+        end)
         running()[id] = hub.Shut
 
         hub.Config = Config.new(hub, "Emberpine/" .. id)
@@ -3441,14 +4267,16 @@ Modules.hub = function()
             Theme = saved.Theme or Theme.Sets[options.Theme] and options.Theme or "Pine",
             Accent = saved.Accent,
             Visibility = math.clamp(saved.Visibility or tonumber(options.Visibility) or 100, 30, 100),
-            Size = saved.Size or table.find({ "S", "M", "L" }, options.Size) and options.Size or "M",
+            Size = saved.Size or table.find(sizes, options.Size) and options.Size or "M",
             Key = saved.Key or openKey(options.OpenKey) or "RightControl",
             List = if saved.List ~= nil then saved.List else options.SideList ~= false,
             Tips = saved.Tips ~= false,
             Messages = saved.Messages ~= false,
-            Motion = saved.Motion ~= false,
+            Motion = if saved.Motion ~= nil then saved.Motion else not Fit.Still(),
             Place = saved.Place,
             Dock = saved.Dock,
+            Pause = saved.Pause,
+            Pins = saved.Pins,
         }
         for name in options do
             if not table.find(known, name) then
@@ -3470,8 +4298,8 @@ Modules.hub = function()
                 )
             )
         end
-        if options.Size ~= nil and options.Size ~= "S" and options.Size ~= "M" and options.Size ~= "L" then
-            hub:Warn('Size is "S", "M" or "L"')
+        if options.Size ~= nil and not table.find(sizes, options.Size) then
+            hub:Warn('Size is "S", "M", "L" or "XL"')
         end
         if options.OpenKey ~= nil and not openKey(options.OpenKey) then
             hub:Warn(
@@ -3505,10 +4333,16 @@ Modules.hub = function()
             hub:Signal("look")
         end)
 
+        Safe.Listen(hub.Scope, function(name, problem)
+            hub:Log(("Skipped %s: %s"):format(name, problem))
+        end)
+        Fit.Start(hub)
+
         Tip.Attach(hub)
         Toast.Attach(hub)
         hub.Dock = Dock.new(hub)
         hub.Window = Window.new(hub)
+        Menus.Attach(hub)
 
         local function repaint()
             for _, item in hub.Order do
@@ -3592,6 +4426,9 @@ Modules.hub = function()
             self.Items[id] = item
         end
         table.insert(self.Order, item)
+        if self.Paused and item.Value == true and item:Pausable() then
+            item.Value, item.Rest = false, true
+        end
         if self.Started then
             local waiting
             if id and options.Save ~= false then
@@ -3648,6 +4485,12 @@ Modules.hub = function()
             return
         end
         item:Redraw()
+        if item.Own then
+            self.Config:SetKey(item.Own, item:Saved())
+        end
+        if item.Kind == "key" and (item.Own or item.Options.Toggles) then
+            (item.Own or item.Options.Toggles):Refresh()
+        end
         if not self.Started then
             return
         end
@@ -3683,11 +4526,179 @@ Modules.hub = function()
                 end
             end
         end
+        for _, item in table.clone(self.Order) do
+            self:Bind(item)
+        end
         for _, item in self.Order do
             item:Refresh()
         end
         if self.Started then
             self:FireAll(changed)
+        end
+    end
+
+    function Hub:Sign(item)
+        if self.Old or item.Options.Menu == false then
+            return
+        end
+        local sign, count = item.Trail, 1
+        while self.Signs[sign] do
+            count += 1
+            sign = item.Trail .. "~" .. count
+        end
+        self.Signs[sign], item.Sign = item, sign
+        if self.Started then
+            local keys = self.Config.Keys
+            local index = self.Config:Match(keys, item)
+            for _, other in index and keys[index][1] == sign and table.clone(self.Order) or {} do
+                local key = other.KeyItem
+                if key and key.Own and key.Value ~= "None" and not self.Config:Match(keys, other) then
+                    self:DropKey(other)
+                end
+            end
+            self:Bind(item)
+        end
+    end
+
+    function Hub:Keyed(item)
+        return item.Sign ~= nil and not item.Options.Confirm and (not item.KeyItem or item.KeyItem.Own ~= nil)
+    end
+
+    function Hub:Bind(item)
+        if not self:Keyed(item) then
+            return
+        end
+        local config = self.Config
+        local index = config:Match(config.Keys, item)
+        if not index then
+            self:DropKey(item)
+            return
+        end
+        local key = item.KeyItem or self:GiveKey(item)
+        key:Load(config.Keys[index][2])
+        if key.Value == "None" then
+            self:DropKey(item)
+        else
+            key:Refresh()
+        end
+    end
+
+    function Hub:GiveKey(item)
+        local toggles = item.Kind == "toggle"
+        local key = Item.new(self, "key", nil, {
+            Default = "None",
+            Mode = toggles and "Toggle" or nil,
+            Pressed = not toggles and function()
+                item:Press()
+            end or nil,
+            Save = false,
+            Text = item.Text .. " Key",
+            Toggles = toggles and item or nil,
+        })
+        key.Own, key.Place = item, item.Place
+        item.KeyItem = key
+        table.insert(self.Order, key)
+        return key
+    end
+
+    function Hub:DropKey(item)
+        local key = item.KeyItem
+        if not key or not key.Own then
+            return
+        end
+        item.KeyItem = nil
+        local at = table.find(self.Order, key)
+        if at then
+            table.remove(self.Order, at)
+        end
+        if key.Held then
+            item:Set(false)
+        end
+        item:Refresh()
+    end
+
+    function Hub:Rival(key)
+        if key.Value == "None" or self.Old then
+            return nil
+        end
+        if key.Id ~= "Emberpine.Key" and key.Value == self.Look.Key then
+            return "Open Menu"
+        end
+        for _, other in self.Order do
+            if other.Kind == "key" and other ~= key and other.Id ~= "Emberpine.Key" and other.Value == key.Value then
+                return (other.Options.Toggles or other.Own or other).Text
+            end
+        end
+        return nil
+    end
+
+    function Hub:Pinned(item)
+        if self.Old or item.Kind ~= "toggle" or item.Options.Risk then
+            return false
+        end
+        local pins = self.Look.Pins
+        local index = self.Config:Match(pins, item)
+        if index then
+            return pins[index][2]
+        end
+        return item.Options.Pin == true
+    end
+
+    function Hub:Pins()
+        local list, most = {}, Screen.Phone and 5 or 8
+        for _, item in self.Order do
+            if #list < most and self:Pinned(item) and item:Visible() then
+                table.insert(list, item)
+            end
+        end
+        return list, most
+    end
+
+    function Hub:Pin(item, on)
+        if on then
+            local list, most = self:Pins()
+            if #list >= most and not table.find(list, item) then
+                self:Say("The side list is full", ("It holds %d pins. Take one off first."):format(most))
+                return
+            end
+        end
+        local pins = self.Look.Pins
+        self:SetLook("Pins", Config.Put(pins, self.Config:Match(pins, item), item, on))
+    end
+
+    function Hub:Pause(on)
+        on = on ~= false
+        if self.Closed or self.Pausing or self.Paused == on then
+            return
+        end
+        self.Paused, self.Pausing = on, true
+        local list = {}
+        for _, item in self.Order do
+            if item.Kind == "toggle" and (on and item.Value == true or item.Rest) and item:Pausable() then
+                table.insert(list, item)
+                local key = item.KeyItem
+                if on and key and key.Held then
+                    key.Held = nil
+                else
+                    item.Rest = on or nil
+                end
+            end
+        end
+        for _, item in list do
+            if self.Closed then
+                return
+            end
+            item:Set(not on)
+            item:Refresh()
+        end
+        self.Pausing = nil
+        local switch = self.Items["Emberpine.Pause"]
+        if switch then
+            switch:Set(on)
+        end
+        self:Signal("marks")
+        if not self.Open and self.Started then
+            self:Say(on and "Paused" or "Not paused anymore", nil, "info", 2)
         end
     end
 
@@ -3710,9 +4721,7 @@ Modules.hub = function()
 
     function Hub:Call(name, run, ...)
         return task.spawn(function(...)
-            local ok, problem = xpcall(run, function(message)
-                return tostring(message) .. "\n" .. debug.traceback()
-            end, ...)
+            local ok, problem = Level.Trace(run, ...)
             if not ok then
                 self:Log(name .. ": " .. problem)
             end
@@ -3736,6 +4745,7 @@ Modules.hub = function()
             end
         end
         self:FireAll(changed)
+        Back.Begin(self)
         self.Config:Flush()
         self:Signal("config")
         self:Signal("ready")
@@ -3858,6 +4868,9 @@ Modules.hub = function()
             return
         end
         self.Open = open
+        if open then
+            Menus.Front(self)
+        end
         self:Signal("open")
     end
 
@@ -3880,7 +4893,7 @@ Modules.hub = function()
             title = options.Title or type(title) == "string" and title or self.Title
             text, kind, seconds = options.Text or options.Content, options.Kind, options.Time
         end
-        local muted = self.Closed or self.Look.Messages == false and kind ~= "bad"
+        local muted = self.Closed or self.Look.Messages == false and kind ~= "bad" and not (options and options.Always)
         return self.Toast:Push(title, text, kind, seconds, options, muted)
     end
 
@@ -3919,6 +4932,14 @@ Modules.hub = function()
             table.remove(self.History, 1)
         end
         self:Signal("history")
+    end
+
+    function Hub:Run(name, run)
+        return Back.new(self, name, run)
+    end
+
+    function Hub:Data(defaults)
+        return Data.new(self, defaults)
     end
 
     function Hub:Attach(options)
@@ -4014,6 +5035,7 @@ Modules.hub = function()
         if self.Closed then
             return
         end
+        self.Closing = true
         if self.StartTimer then
             pcall(task.cancel, self.StartTimer)
         end
@@ -4047,9 +5069,10 @@ Modules.hub = function()
                 end
             end
         end
+        Back.End(self)
         for _, listener in self.CloseList do
             task.spawn(function()
-                local ok, problem = pcall(listener)
+                local ok, problem = Level.Call(listener)
                 if not ok then
                     warn("Emberpine: " .. tostring(problem))
                 end
@@ -4120,6 +5143,9 @@ end
 Modules.item = function()
     local Job = use("jobs")
     local Util = use("util")
+    local Level = use("level")
+    local Guard = use("guard")
+    local Env = use("env")
 
     local Item = {}
     Item.__index = Item
@@ -4415,7 +5441,21 @@ Modules.item = function()
         return (self.Options.Optional or self.Options.Players) and "" or self.Values[1] or ""
     end
 
+    function Item:Pausable()
+        return self.Kind == "toggle" and self.Options.Pause ~= false and self.Place.Tab ~= self.Hub.SettingsTab
+    end
+
     function Item:Load(value)
+        if self.Hub.Paused and self:Pausable() then
+            if type(value) ~= "boolean" then
+                value = self.Default
+            end
+            if value and not self.Value then
+                self.Rest = true
+                return false
+            end
+            self.Rest = nil
+        end
         self.Loading = true
         local changed, fits = self:Assign(value)
         self.Loading = nil
@@ -4433,9 +5473,33 @@ Modules.item = function()
         return true
     end
 
+    function Item:Peek(value)
+        local kept = { "Alpha", "Mode", "Rest", "Value", "Values", "Wanted" }
+        local before, was = self:Saved(), {}
+        for _, name in kept do
+            was[name] = self[name]
+        end
+        self:Load(value)
+        local after, stays = self:Saved(), same(was.Value, self.Value)
+        for _, name in kept do
+            self[name] = was[name]
+        end
+        return not same(before, after), after, stays
+    end
+
     function Item:Set(value)
         if self.Hub.Closed then
             return false
+        end
+        if not clean[self.Kind] then
+            Level.Fail(('Emberpine: "%s" has no value to set'):format(tostring(self.Text)))
+        end
+        if self.Rest and not self.Hub.Pausing and type(value) == "boolean" then
+            self.Rest = nil
+            if self.Options.Save ~= false and self.Hub.Started then
+                self.Hub.Config:Touch()
+            end
+            self:Refresh()
         end
         local wanted = self.Wanted
         if not self:Assign(value) then
@@ -4453,7 +5517,14 @@ Modules.item = function()
     end
 
     function Item:Reset()
-        return self:Set(self.Default)
+        if not clean[self.Kind] then
+            return false
+        end
+        local changed = self:Set(self.Default)
+        if not changed and (self.Kind == "pick" or self.Kind == "choice") and not self:AtDefault() then
+            return self:Set(self:Fallback())
+        end
+        return changed
     end
 
     function Item:SetAlpha(alpha)
@@ -4477,6 +5548,9 @@ Modules.item = function()
         end
         if self.Kind == "toggle" and self.KeyItem and self.KeyItem.Held then
             return false
+        end
+        if self.Rest then
+            return true
         end
         if self.Mode then
             return self.Value .. ":" .. self.Mode
@@ -4527,6 +5601,29 @@ Modules.item = function()
             return
         end
         self:SetValues(names, true)
+    end
+
+    function Item:Player()
+        if self.Kind ~= "pick" or not self.Options.Players then
+            Level.Fail("Emberpine: only a Dropdown with Players = true has a player")
+        end
+        local many, found, wanted = self.Options.Many, {}, self.Wanted
+        for _, player in wanted ~= nil and Env.Players:GetPlayers() or {} do
+            local name = Util.Person(player)
+            if name == wanted or type(wanted) == "table" and table.find(wanted, name) then
+                self:Reload()
+                break
+            end
+        end
+        for _, player in Env.Players:GetPlayers() do
+            local name = Util.Person(player)
+            if not many and self.Value == name then
+                return player
+            elseif many and table.find(self.Value, name) then
+                table.insert(found, player)
+            end
+        end
+        return many and found or nil
     end
 
     function Item:SetValues(values, stay)
@@ -4601,7 +5698,7 @@ Modules.item = function()
         if not format then
             return plain
         end
-        local ok, text = pcall(format, ...)
+        local ok, text = Level.Call(format, ...)
         if ok then
             return tostring(text)
         end
@@ -4617,7 +5714,7 @@ Modules.item = function()
         if self.Text ~= text then
             self.Text = text
             self:Refresh()
-            if self.Kind == "toggle" and self.Value == true then
+            if self.Kind == "toggle" then
                 self.Hub:Signal("marks")
             end
         end
@@ -4636,6 +5733,7 @@ Modules.item = function()
         if self.Shown ~= shown then
             self.Shown = shown
             self:Redraw()
+            self.Hub:Signal("marks")
         end
     end
 
@@ -4646,6 +5744,9 @@ Modules.item = function()
     function Item:Lock(reason)
         self.Locked = reason and tostring(reason) or nil
         self:Refresh()
+        if self.Kind == "toggle" then
+            self.Hub:Signal("marks")
+        end
     end
 
     function Item:Mark(state, text)
@@ -4685,6 +5786,20 @@ Modules.item = function()
         end
     end
 
+    function Item:Press()
+        local pressed, hub = self.Options.Pressed, self.Hub
+        if not pressed or self.Locked or hub.Closed then
+            return
+        end
+        task.spawn(function()
+            local ok, problem = Level.Trace(pressed, Guard.Wrap(self))
+            if not ok then
+                hub:Log(self.Text .. ": " .. problem)
+                hub:Say(self.Text, "That did not work. See the log.", "bad")
+            end
+        end)
+    end
+
     function Item:Drive()
         local on = self.Value == true
         if on == (self.Since ~= nil) then
@@ -4721,7 +5836,7 @@ Modules.item = function()
             if self.Turn ~= turn or self.Hub.Closed ~= closed then
                 return
             end
-            self.Hub:Call(self.Text, listener, self:Get(), self)
+            self.Hub:Call(self.Text, listener, self:Get(), Guard.Wrap(self))
         end
     end
 
@@ -4768,6 +5883,9 @@ end
 
 Modules.jobs = function()
     local Scope = use("scope")
+    local Level = use("level")
+    local Turns = use("turns")
+    local Change = use("change")
 
     local Job = {}
     Job.__index = Job
@@ -4776,65 +5894,190 @@ Modules.jobs = function()
     local again = "Hit an error, trying again"
     local owners = setmetatable({}, { __mode = "kv" })
 
+    local function clear(entry)
+        if entry.Timer then
+            pcall(task.cancel, entry.Timer)
+            entry.Timer = nil
+        end
+        if entry.Link then
+            pcall(entry.Link.Disconnect, entry.Link)
+            entry.Link = nil
+        end
+    end
+
     function Job.new(item)
-        return setmetatable({ Item = item, Live = true, Waits = {}, Scope = Scope.new(), Errors = 0 }, Job)
+        return setmetatable(
+            { Item = item, Live = true, Waits = {}, Scope = Scope.new(), Errors = 0, Seen = 0, Asking = 0 },
+            Job
+        )
     end
 
     function Job.Of(thread)
         return owners[thread]
     end
 
+    function Job:Stir()
+        self.Seen = os.clock()
+        local was, item = self.Stalled, self.Item
+        if was then
+            self.Stalled = nil
+            if self.Live and item.State == "problem" and item.Status == was.Text then
+                item:Mark(was.State, was.Status)
+            end
+        end
+    end
+
     function Job:Alive()
+        self:Stir()
         return self.Live
     end
 
-    function Job:Wait(seconds)
+    function Job:Park(seconds, value, begin)
+        local entry = { Thread = coroutine.running() }
+        local early
+        self.Waits[entry] = true
+        local function wake(...)
+            if not self.Waits[entry] then
+                return
+            end
+            self.Waits[entry] = nil
+            self.Seen = os.clock()
+            clear(entry)
+            if coroutine.status(entry.Thread) == "suspended" then
+                task.spawn(entry.Thread, ...)
+            else
+                early = table.pack(...)
+            end
+        end
+        if begin then
+            local ok, link = pcall(begin, wake)
+            if not ok then
+                self.Waits[entry] = nil
+                error(link, 0)
+            end
+            entry.Link = link
+            if not self.Waits[entry] then
+                clear(entry)
+                if early then
+                    return table.unpack(early, 1, early.n)
+                end
+                return false
+            end
+        end
+        if seconds then
+            entry.Timer = task.delay(seconds, function()
+                entry.Timer = nil
+                wake(value)
+            end)
+        end
+        return coroutine.yield()
+    end
+
+    function Job:Check(run, over)
+        local thread
+        local parent = coroutine.running()
+        local got, ok, value = self:Park(over and math.max(0, over - os.clock()), false, function(wake)
+            task.spawn(function()
+                thread = coroutine.running()
+                owners[thread] = self
+                Turns.Under(thread, parent)
+                wake(true, Level.Call(run))
+            end)
+        end)
+        if not got then
+            pcall(task.cancel, thread)
+            return nil
+        end
+        if not ok then
+            error(value, 0)
+        end
+        return value
+    end
+
+    function Job:Wait(what, limit)
+        self:Stir()
         if not self.Live then
             task.wait()
             return false
         end
-        local entry = { Thread = coroutine.running() }
-        self.Waits[entry] = true
-        entry.Timer = task.delay(seconds or 0, function()
-            if self.Waits[entry] then
-                self.Waits[entry] = nil
-                if coroutine.status(entry.Thread) == "suspended" then
-                    task.spawn(entry.Thread, true)
+        local kind = typeof(what)
+        if kind == "function" then
+            local over = limit and os.clock() + limit
+            while true do
+                local value = self:Check(what, over)
+                if not self.Live then
+                    return false
+                elseif value then
+                    return value
+                end
+                local left = over and over - os.clock() or 0.1
+                if left <= 0 or not self:Park(math.min(left, 0.1), true) then
+                    return false
                 end
             end
-        end)
-        return coroutine.yield()
+        elseif kind == "RBXScriptSignal" or kind == "table" and type(what.Connect) == "function" then
+            return self:Park(limit, false, function(wake)
+                return what:Connect(function(...)
+                    wake(true, ...)
+                end)
+            end)
+        elseif kind == "table" then
+            Level.Fail("Emberpine: Wait needs seconds, a function or an event")
+        end
+        return self:Park(what or 0, true)
+    end
+
+    function Job:Turn(name, run)
+        self:Stir()
+        if not self.Live then
+            task.wait()
+            return false
+        end
+        return Turns.Take(self, name, run)
+    end
+
+    function Job:Change(object, property, value)
+        self:Stir()
+        if self.Live then
+            Change.Put(self, object, property, value)
+        end
     end
 
     function Job:Working(text)
+        self:Stir()
         if self.Live then
             self.Item:Mark("working", text)
         end
     end
 
     function Job:Waiting(text)
+        self:Stir()
         if self.Live then
             self.Item:Mark("waiting", text)
         end
     end
 
     function Job:Problem(text)
+        self:Stir()
         if self.Live then
             self.Item:Mark("problem", text)
         end
     end
 
     function Job:Done(text)
+        self:Stir()
         if self.Live then
             self.Item:Finish(text)
         end
     end
 
     function Job:Connect(signal, handler)
+        self:Stir()
         return self.Scope:Connect(signal, function(...)
             if self.Live then
                 self.Item.Hub:Call(self.Item.Text, function(...)
                     owners[coroutine.running()] = self
+                    Level.Drop(handler)
                     handler(...)
                 end, ...)
             end
@@ -4842,6 +6085,7 @@ Modules.jobs = function()
     end
 
     function Job:Add(thing)
+        self:Stir()
         if type(thing) == "thread" then
             owners[thing] = self
         end
@@ -4857,10 +6101,13 @@ Modules.jobs = function()
         self.Waits = {}
         self.Scope:Sweep()
         for entry in waits do
-            pcall(task.cancel, entry.Timer)
+            clear(entry)
             if coroutine.status(entry.Thread) == "suspended" then
                 task.spawn(entry.Thread, false)
             end
+        end
+        if self.Guard then
+            pcall(task.cancel, self.Guard)
         end
         local thread = self.Thread
         if thread then
@@ -4868,6 +6115,7 @@ Modules.jobs = function()
                 if coroutine.status(thread) ~= "dead" then
                     pcall(task.cancel, thread)
                 end
+                Turns.End(self)
             end)
         end
     end
@@ -4883,27 +6131,68 @@ Modules.jobs = function()
         return false
     end
 
+    function Job:Idle()
+        if not self.Busy or self.Asking > 0 then
+            return false
+        end
+        for entry in self.Waits do
+            if coroutine.status(entry.Thread) ~= "dead" then
+                return false
+            end
+        end
+        return true
+    end
+
+    function Job:Watch(most)
+        local text, item = ("No sign of life for %gs"):format(most), self.Item
+        self.Guard = task.spawn(function()
+            while self.Live do
+                if not self:Idle() then
+                    self.Seen = os.clock()
+                elseif not self.Stalled and os.clock() - self.Seen >= most then
+                    self.Stalled = { State = item.State, Status = item.Status, Text = text }
+                    item:Mark("problem", text)
+                end
+                task.wait(math.min(1, most / 4))
+            end
+        end)
+    end
+
     function Job:Start(run)
+        if self.Item.Options.Stuck then
+            self:Watch(self.Item.Options.Stuck)
+        end
         task.spawn(function()
             self.Thread = coroutine.running()
             owners[self.Thread] = self
             while self.Live do
                 self.Scope:Sweep()
+                for entry in table.clone(self.Waits) do
+                    if coroutine.status(entry.Thread) == "dead" then
+                        self.Waits[entry] = nil
+                        clear(entry)
+                    end
+                end
                 self.Scope = Scope.new()
                 local started = os.clock()
-                local ok, problem = xpcall(run, function(message)
-                    return tostring(message) .. "\n" .. debug.traceback()
-                end, self)
+                self.Seen, self.Busy = started, true
+                local ok, problem = Level.Trace(run, self)
+                self:Stir()
+                self.Busy = false
                 if not self.Live then
                     return
                 end
                 if ok then
                     self.Errors = 0
+                    if self.Once then
+                        return
+                    end
                     if not self.Item.Options.Every and self:Holding() then
                         return
                     end
                     self:Wait(self.Item.Options.Every or 1)
                 else
+                    Change.Back(self.Scope)
                     self.Errors = os.clock() - started > 60 and 1 or self.Errors + 1
                     self.Item.Hub:Log(self.Item.Text .. ": " .. problem)
                     if self.Errors >= 3 then
@@ -4920,10 +6209,14 @@ Modules.jobs = function()
         end)
     end
 
+    Level.Wrap(Job, "new Of Start Stop Holding")
+
     return Job
 end
 
 Modules.lamp = function()
+    local Safe = use("safe")
+
     local Lamp = {}
 
     local steps = {}
@@ -4945,19 +6238,253 @@ Modules.lamp = function()
             frame.Visible = state ~= "off"
             scope:Repaint(entry, "BackgroundColor3", state == "problem" and "bad" or "lamp")
             if state == "waiting" and not dash then
-                dash = Instance.new("UIGradient")
-                dash.Rotation = 90
-                dash.Transparency = dashes
+                dash = Safe.New("UIGradient")
+                Safe.Put(dash, "Rotation", 90)
+                Safe.Put(dash, "Transparency", dashes)
                 dash.Parent = frame
             end
             if dash then
-                dash.Enabled = state == "waiting"
+                Safe.Put(dash, "Enabled", state == "waiting")
             end
         end,
             frame
     end
 
     return Lamp
+end
+
+Modules.level = function()
+    local Level = {}
+
+    local get, set = getthreadidentity, setthreadidentity
+    local home
+    local own = setmetatable({}, { __mode = "k" })
+
+    if type(get) == "function" and type(set) == "function" then
+        local ok, now = pcall(get)
+        home = ok and type(now) == "number" and now or nil
+    end
+
+    Level.Home = home
+
+    local function now()
+        local ok, level = pcall(get)
+        return ok and type(level) == "number" and level or home
+    end
+
+    function Level.Low()
+        local level = home and now()
+        return level and level < home and level or nil
+    end
+
+    function Level.Raise()
+        local level = Level.Low()
+        if level then
+            pcall(set, home)
+        end
+        return level
+    end
+
+    function Level.Back(level)
+        if level and now() ~= level then
+            pcall(set, level)
+        end
+    end
+
+    function Level.Drop(run)
+        if not home then
+            return nil
+        end
+        local level = now()
+        if own[run] and own[run] ~= level then
+            pcall(set, own[run])
+        end
+        return level
+    end
+
+    function Level.Note(level, value, depth)
+        if type(value) == "function" then
+            own[value] = level
+        elseif type(value) == "table" and getmetatable(value) == nil and (depth or 0) < 3 then
+            for _, entry in value do
+                Level.Note(level, entry, (depth or 0) + 1)
+            end
+        end
+    end
+
+    function Level.Fail(message)
+        local mine, depth = debug.info(1, "s"), 2
+        while true do
+            local source = debug.info(depth, "s")
+            if not source then
+                error(message, 0)
+            elseif source ~= mine and source ~= "[C]" then
+                error(message, depth)
+            end
+            depth += 1
+        end
+    end
+
+    local function finish(level, ok, ...)
+        Level.Back(level)
+        if not ok then
+            error((...), 0)
+        end
+        return ...
+    end
+
+    function Level.Run(run, ...)
+        local level = Level.Raise()
+        if not level then
+            return run(...)
+        end
+        for index = 1, select("#", ...) do
+            Level.Note(level, (select(index, ...)))
+        end
+        return finish(level, pcall(run, ...))
+    end
+
+    function Level.Cover(run)
+        return function(...)
+            return Level.Run(run, ...)
+        end
+    end
+
+    function Level.Wrap(class, except)
+        for name, run in class do
+            if
+                type(run) == "function"
+                and not (" " .. (except or "") .. " "):find(" " .. tostring(name) .. " ", 1, true)
+            then
+                class[name] = Level.Cover(run)
+            end
+        end
+    end
+
+    local function after(level, ...)
+        Level.Back(level)
+        return ...
+    end
+
+    function Level.Call(run, ...)
+        local level = Level.Drop(run)
+        return after(level, pcall(run, ...))
+    end
+
+    function Level.Trace(run, ...)
+        local level = Level.Drop(run)
+        return after(
+            level,
+            xpcall(run, function(message)
+                return tostring(message) .. "\n" .. debug.traceback()
+            end, ...)
+        )
+    end
+
+    return Level
+end
+
+Modules.live = function()
+    local Surface = use("surface")
+    local Level = use("level")
+
+    local Live = {}
+
+    local function near(frame)
+        local at, size = frame.AbsolutePosition, frame.AbsoluteSize
+        local parent = frame.Parent
+        while parent do
+            if parent:IsA("ScrollingFrame") then
+                local top, high = parent.AbsolutePosition.Y, parent.AbsoluteSize.Y
+                if at.Y + size.Y < top or at.Y > top + high then
+                    return false
+                end
+            end
+            parent = parent.Parent
+        end
+        return true
+    end
+
+    local function shown(item)
+        if not item:Visible() then
+            return false
+        end
+        for _, frame in item.Views do
+            if typeof(frame) == "Instance" and Surface.Shown(item.Hub, frame) and near(frame) then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function call(hub, entry)
+        entry.Busy = true
+        local thread
+        thread = task.spawn(function()
+            local ok, value = Level.Call(entry.Run)
+            entry.Busy = false
+            entry.Thread = nil
+            if thread then
+                hub.Scope.Held[thread] = nil
+            end
+            if hub.Closed or not hub.Lives[entry] then
+                return
+            end
+            if ok then
+                entry.Show(value)
+            elseif not entry.Faulty then
+                entry.Faulty = true
+                hub:Log(entry.Name .. ": " .. tostring(value))
+            end
+        end)
+        if entry.Busy then
+            entry.Thread = hub.Scope:Add(thread)
+        end
+    end
+
+    local function work(hub)
+        while not hub.Closed and next(hub.Lives) ~= nil do
+            for entry in table.clone(hub.Lives) do
+                local now = os.clock()
+                if hub.Started and hub.Lives[entry] and not entry.Busy and now >= entry.Next and shown(entry.Item) then
+                    entry.Next = now + 0.9
+                    call(hub, entry)
+                end
+            end
+            task.wait(0.25)
+        end
+        hub.LiveTimer = nil
+        hub.Scope.Held[coroutine.running()] = nil
+    end
+
+    function Live.Drop(item, slot)
+        local entry = item.Lives and item.Lives[slot]
+        if entry then
+            item.Lives[slot] = nil
+            item.Hub.Lives[entry] = nil
+            local thread = entry.Thread
+            if thread and coroutine.status(thread) == "suspended" then
+                item.Hub.Scope:Remove(thread)
+            end
+        end
+    end
+
+    function Live.Put(item, slot, name, run, show)
+        Live.Drop(item, slot)
+        local hub = item.Hub
+        if hub.Closed then
+            return
+        end
+        local entry = { Item = item, Name = name, Run = run, Show = show, Next = 0 }
+        item.Lives = item.Lives or {}
+        hub.Lives = hub.Lives or {}
+        item.Lives[slot], hub.Lives[entry] = entry, true
+        if not hub.LiveTimer then
+            hub.LiveTimer = hub.Scope:Add(task.defer(work, hub))
+        end
+    end
+
+    return Live
 end
 
 Modules.main = function()
@@ -4967,9 +6494,10 @@ Modules.main = function()
     local Util = use("util")
     local Env = use("env")
     local Builder = use("builder")
+    local Level = use("level")
 
     local Emberpine = {
-        Version = "1.1.0",
+        Version = "1.2.0",
         License = "Emberpine, Copyright (c) 2026 Pops, MIT License. "
             .. "Icons: Lucide (ISC License, Copyright (c) Lucide Icons and Contributors; parts from Feather, MIT License, Copyright (c) Cole Bemis). "
             .. "Icon ids: Fluent (MIT License, Copyright (c) 2023 dawid). "
@@ -4983,14 +6511,14 @@ Modules.main = function()
     }
 
     function Emberpine.new(options)
-        return Guard.Wrap(Hub.new(options))
+        return Guard.Wrap(Level.Run(Hub.new, options))
     end
 
     Emberpine.Window = Emberpine.new
 
     function Emberpine.Obsidian()
         local Obsidian = use("obsidian")
-        return Obsidian.Library(), Obsidian.SaveManager(), Obsidian.ThemeManager()
+        return Level.Run(Obsidian.Library), Level.Run(Obsidian.SaveManager), Level.Run(Obsidian.ThemeManager)
     end
 
     function Emberpine.BuildTime()
@@ -5000,18 +6528,228 @@ Modules.main = function()
     return Emberpine
 end
 
+Modules.menus = function()
+    local Env = use("env")
+    local Surface = use("surface")
+
+    local Menus = {}
+
+    local version, base, step = 1, 900, 32
+
+    local function store()
+        local shared = Env.Shared.EmberpineMenus
+        if shared == nil then
+            shared = { Version = version, Count = 0, List = {} }
+            Env.Shared.EmberpineMenus = shared
+        end
+        if
+            type(shared) == "table"
+            and shared.Version == version
+            and type(shared.List) == "table"
+            and type(shared.Count) == "number"
+        then
+            return shared
+        end
+        return nil
+    end
+
+    local function ask(entry, name, ...)
+        local ok, result = pcall(entry[name], ...)
+        return ok and result or nil
+    end
+
+    local function inside(area, x, y)
+        return area ~= nil and x >= area.X and y >= area.Y and x <= area.X + area.W and y <= area.Y + area.H
+    end
+
+    local function layers(shared)
+        for index, entry in shared.List do
+            ask(entry, "Layer", base + index - 1)
+        end
+    end
+
+    function Menus.Front(hub)
+        local shared, mine = store(), hub.Entry
+        local at = shared and mine and table.find(shared.List, mine)
+        if at and at < #shared.List then
+            table.insert(shared.List, table.remove(shared.List, at))
+            layers(shared)
+        end
+    end
+
+    local function clicked(hub, input)
+        local shared = store()
+        local at = shared and table.find(shared.List, hub.Entry)
+        if not at then
+            return
+        end
+        local origin = hub.Gui.AbsolutePosition
+        local x, y = input.Position.X - origin.X, input.Position.Y - origin.Y
+        if not inside(hub.Entry.Window(), x, y) then
+            return
+        end
+        for index = at + 1, #shared.List do
+            if ask(shared.List[index], "Covers", x, y) then
+                return
+            end
+        end
+        Menus.Front(hub)
+    end
+
+    local function shape(hub, frame)
+        if hub.Closed or not frame or not frame.Visible then
+            return nil
+        end
+        local spot, size = Surface.Spot(hub, frame)
+        return { X = spot.X, Y = spot.Y, W = size.X, H = size.Y }
+    end
+
+    function Menus.Shifted(hub)
+        local shared = store()
+        for _, entry in shared and hub.Entry and table.clone(shared.List) or {} do
+            if entry.Index > hub.Entry.Index then
+                ask(entry, "Moved")
+            end
+        end
+    end
+
+    function Menus.Attach(hub)
+        local shared = store()
+        if not shared then
+            return
+        end
+        shared.Count += 1
+        hub.Entry = {
+            Covers = function(x, y)
+                return not hub.Closed
+                    and (
+                        hub.Popup ~= nil
+                        or (hub.Cards or 0) > 0
+                        or inside(hub.Entry.Window(), x, y)
+                        or inside(hub.Entry.List(), x, y)
+                    )
+            end,
+            Index = shared.Count,
+            Layer = function(order)
+                hub.Gui.DisplayOrder = order
+            end,
+            List = function()
+                return shape(hub, hub.Dock and hub.Dock.Frame)
+            end,
+            Moved = function()
+                if not hub.Closed then
+                    hub.Dock:Place()
+                end
+            end,
+            Window = function()
+                return shape(hub, hub.Window and hub.Window.Frame)
+            end,
+        }
+        table.insert(shared.List, hub.Entry)
+        layers(shared)
+        hub.Scope:Add(function()
+            local at = table.find(shared.List, hub.Entry)
+            if at then
+                table.remove(shared.List, at)
+            end
+            layers(shared)
+            Menus.Shifted(hub)
+        end)
+        hub.Scope:Connect(Env.Input.InputBegan, function(input)
+            local kind = input.UserInputType
+            if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
+                clicked(hub, input)
+            end
+        end)
+    end
+
+    local function others(hub, name, early)
+        local shared, list = store(), {}
+        for _, entry in shared and hub.Entry and shared.List or {} do
+            if entry ~= hub.Entry and (not early or entry.Index < hub.Entry.Index) then
+                local area = ask(entry, name)
+                if area then
+                    table.insert(list, area)
+                end
+            end
+        end
+        return list
+    end
+
+    function Menus.Slip(hub, x, y, width, height)
+        local list = others(hub, "Window")
+        for turn = 0, 10 do
+            local atX, atY = Surface.Clamp(hub, x + turn * step, y + turn * step, width, height)
+            local free = true
+            for _, area in list do
+                if math.abs(area.X - atX) < step - 8 and math.abs(area.Y - atY) < step - 8 then
+                    free = false
+                    break
+                end
+            end
+            if free then
+                return turn * step
+            end
+        end
+        return 0
+    end
+
+    function Menus.Stack(hub, x, y, width, height)
+        local list, room = others(hub, "List", true), Surface.Area(hub)
+        local function free(atX, atY)
+            if atX < 6 or atY < 6 or atX + width > room.X - 6 or atY + height > room.Y - 6 then
+                return false
+            end
+            for _, area in list do
+                if
+                    atX < area.X + area.W
+                    and area.X < atX + width
+                    and atY < area.Y + area.H
+                    and area.Y < atY + height
+                then
+                    return false
+                end
+            end
+            return true
+        end
+        if #list == 0 or free(x, y) then
+            return x, y
+        end
+        for _, area in list do
+            if free(x, area.Y + area.H + 6) then
+                return x, area.Y + area.H + 6
+            end
+        end
+        for _, area in list do
+            if free(x, area.Y - height - 6) then
+                return x, area.Y - height - 6
+            end
+        end
+        for _, area in list do
+            if free(area.X - width - 6, y) then
+                return area.X - width - 6, y
+            end
+        end
+        return x, y
+    end
+
+    return Menus
+end
+
 Modules.obsidian = function()
     local Controls = use("controls")
     local Env = use("env")
     local Hub = use("hub")
     local Icons = use("icons")
     local Pointer = use("pointer")
+    local Safe = use("safe")
     local Scope = use("scope")
     local Section = use("section")
     local Surface = use("surface")
     local Theme = use("theme")
     local Toast = use("toast")
     local Util = use("util")
+    local Level = use("level")
 
     local Obsidian = {}
 
@@ -6393,7 +8131,7 @@ Modules.obsidian = function()
         if card then
             card.Visible = not self.Away
             if self.Top then
-                card.LayoutOrder = -1
+                Safe.Put(card, "LayoutOrder", -1)
             end
         elseif waiting and not self.Waiting and (view.Done[section] or hub.Open and view.Frame.Visible) then
             self.Waiting = true
@@ -6528,10 +8266,7 @@ Modules.obsidian = function()
     local function teams()
         local list = {}
         pcall(function()
-            crews = crews
-                or (cloneref or function(object)
-                    return object
-                end)(game:GetService("Teams"))
+            crews = crews or Env.Service("Teams")
             list = crews:GetTeams()
             table.sort(list, function(a, b)
                 return a.Name:lower() < b.Name:lower()
@@ -6693,7 +8428,7 @@ Modules.obsidian = function()
         idx, info = split(idx, info)
         local object = Instance.new("ImageLabel")
         local element = self:Frame("Image", idx, info, 200, object)
-        object.BackgroundTransparency = 1
+        Safe.Put(object, "BackgroundTransparency", 1)
         object.BorderSizePixel = 0
         object.ScaleType = Enum.ScaleType.Fit
         object.Size = UDim2.fromScale(1, 1)
@@ -6718,7 +8453,7 @@ Modules.obsidian = function()
     function Group:AddViewport(idx, info)
         idx, info = split(idx, info)
         local frame = Instance.new("ViewportFrame")
-        frame.BackgroundTransparency = 1
+        Safe.Put(frame, "BackgroundTransparency", 1)
         frame.BorderSizePixel = 0
         frame.Size = UDim2.fromScale(1, 1)
         local element = self:Frame("Viewport", idx, info, 200)
@@ -6797,8 +8532,8 @@ Modules.obsidian = function()
                 return self.Section.Closed == true
             elseif key == "Container" and not rawget(self, "Destroyed") then
                 local frame = Instance.new("Frame")
-                frame.AutomaticSize = Enum.AutomaticSize.Y
-                frame.BackgroundTransparency = 1
+                Safe.Put(frame, "AutomaticSize", Enum.AutomaticSize.Y)
+                Safe.Put(frame, "BackgroundTransparency", 1)
                 frame.Size = UDim2.fromScale(1, 0)
                 local list = Instance.new("UIListLayout")
                 list.Padding = UDim.new(0, 8)
@@ -6875,7 +8610,7 @@ Modules.obsidian = function()
     function Group:SetupDependencies(needs)
         for _, need in needs do
             if type(need) ~= "table" or need[1] == nil or need[2] == nil then
-                error("Emberpine: each dependency needs a control and a value, like { Toggles.Farm, true }", 2)
+                Level.Fail("Emberpine: each dependency needs a control and a value, like { Toggles.Farm, true }")
             end
         end
         self.Dependencies = needs
@@ -7088,6 +8823,7 @@ Modules.obsidian = function()
         else
             table.insert(self.Tabboxes, box)
         end
+        Level.Wrap(box)
         return box
     end
 
@@ -7270,7 +9006,7 @@ Modules.obsidian = function()
             listener, expected = second, tostring(first)
         end
         if type(listener) ~= "function" then
-            error("Emberpine: AddKeyBox needs a function that gets the typed key", 2)
+            Level.Fail("Emberpine: AddKeyBox needs a function that gets the typed key")
         end
         local home, library = self:Home(), self.Library
         local input = home:Make("Input", nil, {})
@@ -7475,7 +9211,7 @@ Modules.obsidian = function()
             local button = footer[name]
             if button then
                 button.Off = disabled == true
-                button.Object.TextTransparency = button.Off and 0.6 or 0
+                Safe.Put(button.Object, "TextTransparency", button.Off and 0.6 or 0)
             end
         end
 
@@ -7541,6 +9277,7 @@ Modules.obsidian = function()
             library.Dialogues[idx] = dialog
         end
         library.ActiveDialog = dialog
+        Level.Wrap(dialog)
         return dialog
     end
 
@@ -7812,8 +9549,14 @@ Modules.obsidian = function()
         helpers
     )
 
+    for _, class in { Element, View, Clip, Group, Tab, Note } do
+        Level.Wrap(class)
+    end
+
+    Level.Wrap(helpers)
+
     function Obsidian.Library()
-        local touch = Env.Input.TouchEnabled and not Env.Input.MouseEnabled
+        local touch = Safe.Read(Env.Input, "TouchEnabled", false) and not Safe.Read(Env.Input, "MouseEnabled", true)
         local Library = {
             Animations = {},
             Buttons = {},
@@ -7897,9 +9640,7 @@ Modules.obsidian = function()
             if type(listener) ~= "function" then
                 return
             end
-            local results = table.pack(xpcall(listener, function(message)
-                return tostring(message) .. "\n" .. debug.traceback()
-            end, ...))
+            local results = table.pack(Level.Trace(listener, ...))
             if results[1] then
                 return table.unpack(results, 2, results.n)
             end
@@ -7924,7 +9665,7 @@ Modules.obsidian = function()
                 for property, name in props do
                     local value
                     if type(name) == "function" then
-                        local ok, given = pcall(name)
+                        local ok, given = Level.Call(name)
                         value = ok and given or nil
                     else
                         value = Library.Scheme[name]
@@ -8064,7 +9805,7 @@ Modules.obsidian = function()
                 local word = side:lower()
                 local left, top = word:find("left") ~= nil, word:find("top") ~= nil
                 local holder = toast.Holder
-                holder.AnchorPoint = Vector2.new(left and 0 or 1, top and 0 or 1)
+                Safe.Put(holder, "AnchorPoint", Vector2.new(left and 0 or 1, top and 0 or 1))
                 holder.Position = UDim2.new(left and 0 or 1, left and 14 or -14, top and 0 or 1, top and 14 or -14)
             end
         end
@@ -8122,6 +9863,7 @@ Modules.obsidian = function()
                     self.Destroyed = true
                     drop(waiting, early)
                 end
+                Level.Wrap(button)
                 return button
             end
             local slot, taken = 0, {}
@@ -8193,6 +9935,7 @@ Modules.obsidian = function()
                 drop(Library.DraggableElements, object)
                 scope:Sweep()
             end
+            Level.Wrap(button)
             return button
         end
 
@@ -8224,6 +9967,7 @@ Modules.obsidian = function()
                 self.Label:Destroy()
             end
             quiet("SetIcon SetIconPosition", label)
+            Level.Wrap(label)
             return label
         end
 
@@ -8400,6 +10144,7 @@ Modules.obsidian = function()
             if hub and hub.Open then
                 Library:Toggle(false)
             end
+            Level.Wrap(loading)
             Library.ActiveLoading = loading
             loading:SetCurrentStep(loading.CurrentStep)
             return loading
@@ -8687,7 +10432,7 @@ Modules.obsidian = function()
 
         local function binds()
             local frame = Instance.new("Frame")
-            frame.BackgroundTransparency = 1
+            Safe.Put(frame, "BackgroundTransparency", 1)
             frame.Position = UDim2.new(0, 6, 0.5, 0)
             frame.Visible = hub.Look.List
             frame.Parent = hub.Gui
@@ -8759,7 +10504,7 @@ Modules.obsidian = function()
                 Server = false,
                 StartHidden = info.AutoShow == false or Library.ActiveLoading ~= nil,
                 Title = title,
-            })
+            }, true)
             hub = mine
             table.insert(windows, mine)
             hub.Busy = function()
@@ -8817,7 +10562,7 @@ Modules.obsidian = function()
                 given.IsCustomTab = true
                 local tab = enter(given)
                 local frame = Instance.new("Frame")
-                frame.BackgroundTransparency = 1
+                Safe.Put(frame, "BackgroundTransparency", 1)
                 frame.Size = UDim2.fromScale(1, 1)
                 local home = tab:Home()
                 home:Make("Custom", nil, {}):Begin(home.Section:Custom({ Height = 400, Object = frame }))
@@ -8858,6 +10603,7 @@ Modules.obsidian = function()
                 "SetBackgroundImage SetAnimations SetAlwaysOnTop SetSnapping ShowTabInfo HideTabInfo RefreshTitleSize",
                 Window
             )
+            Level.Wrap(Window)
             setmetatable(Window, {
                 __index = function(_, key)
                     if key == "MainFrame" then
@@ -8886,6 +10632,7 @@ Modules.obsidian = function()
                 return bind or keyCode(hub and hub.Look.Key) or Enum.KeyCode.RightControl
             end,
         }
+        Level.Wrap(Library, "SafeCallback")
         setmetatable(Library, {
             __index = function(_, key)
                 local read = live[key]
@@ -8894,7 +10641,7 @@ Modules.obsidian = function()
                 end
                 return helpers[key]
             end,
-            __newindex = function(_, key, value)
+            __newindex = Level.Cover(function(_, key, value)
                 if key == "ToggleKeybind" then
                     local picker = type(value) == "table" and value.Type == "KeyPicker"
                     bind = picker and value or nil
@@ -8912,7 +10659,7 @@ Modules.obsidian = function()
                 else
                     rawset(Library, key, value)
                 end
-            end,
+            end),
         })
         Env.Shared.Library = Library
         return Library
@@ -9339,7 +11086,7 @@ Modules.obsidian = function()
         function Save:BuildConfigSection(tab)
             local library = Save.Library
             if not library then
-                error("Emberpine: call SaveManager:SetLibrary(Library) first", 2)
+                Level.Fail("Emberpine: call SaveManager:SetLibrary(Library) first")
             end
             local box = tab:AddRightGroupbox("Configuration", "folder-cog")
             Save:SetIgnoreIndexes({ "SaveManager_ConfigList", "SaveManager_ConfigName", "SaveManager_Start" })
@@ -9421,6 +11168,7 @@ Modules.obsidian = function()
             return box
         end
 
+        Level.Wrap(Save)
         return Save
     end
 
@@ -9528,6 +11276,7 @@ Modules.obsidian = function()
         end
         quiet("LoadDefault SetDefaultTheme ThemeUpdate UpdateContrastWarning GetCustomTheme", themes)
         Env.Shared.ObsidianThemeManager = themes
+        Level.Wrap(themes)
         return themes
     end
 
@@ -9609,6 +11358,7 @@ Modules.popup = function()
     local Scope = use("scope")
     local Surface = use("surface")
     local Screen = use("screen")
+    local Safe = use("safe")
 
     local Popup = {}
 
@@ -9628,7 +11378,9 @@ Modules.popup = function()
             ZIndex = 50,
         })
         scope:Connect(back.Activated, function()
-            Popup.Close(hub)
+            if not hub.Holding then
+                Popup.Close(hub)
+            end
         end)
         local factor = Surface.Factor(hub)
         local spot, size = Surface.Spot(hub, anchor)
@@ -9649,7 +11401,7 @@ Modules.popup = function()
             ZIndex = 51,
         }, back)
         local edge = scope:Make("UIStroke", { Paint = { Color = "line" } }, frame)
-        edge.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        Safe.Put(edge, "ApplyStrokeMode", Enum.ApplyStrokeMode.Border)
         Surface.Scale(hub, scope, frame)
         build(scope, frame, height)
         back.Parent = hub.Gui
@@ -9684,16 +11436,483 @@ Modules.popup = function()
     return Popup
 end
 
+Modules.report = function()
+    local Env = use("env")
+    local Safe = use("safe")
+    local Screen = use("screen")
+
+    local Report = {}
+
+    local function say(run)
+        local ok, first, second = pcall(run)
+        if not ok or first == nil or first == "" then
+            return "unknown"
+        end
+        return tostring(first) .. (second ~= nil and second ~= "" and " " .. tostring(second) or "")
+    end
+
+    local function missing()
+        local list = {}
+        for _, entry in
+            {
+                { "cloneref", cloneref },
+                { "delfile", delfile },
+                { "getgenv", getgenv },
+                { "gethui", gethui },
+                { "isfile", isfile },
+                { "isfolder", isfolder },
+                { "listfiles", listfiles },
+                { "makefolder", makefolder },
+                { "queue_on_teleport", Env.Queue() },
+                { "readfile", readfile },
+                { "setclipboard", setclipboard or toclipboard },
+                { "writefile", writefile },
+            }
+        do
+            if type(entry[2]) ~= "function" then
+                table.insert(list, entry[1])
+            end
+        end
+        for name, key in
+            { GuiService = "Gui", HttpService = "Http", TeleportService = "Teleport", TweenService = "Tween" }
+        do
+            if not Env[key] then
+                table.insert(list, name)
+            end
+        end
+        if not Font or not use("scope").Regular then
+            table.insert(list, "Font")
+        end
+        table.sort(list)
+        return list
+    end
+
+    local function joined(list)
+        return #list > 0 and table.concat(list, ", ") or "nothing"
+    end
+
+    local function hide(text, word, stand)
+        word = tostring(word or "")
+        if word == "" then
+            return text
+        end
+        local pattern = word:gsub("%p", "%%%0")
+        pattern = (word:match("^[%w_]") and "%f[%w_]" or "") .. pattern .. (word:match("[%w_]$") and "%f[^%w_]" or "")
+        return (text:gsub(pattern, stand))
+    end
+
+    function Report.Clean(text)
+        text =
+            text:gsub("%f[%a]%a:[\\/][^\n:\"'*?<>|]*[\\/]", ""):gsub("/Users/[^/\n]+/", "/"):gsub("/home/[^/\n]+/", "/")
+        pcall(function()
+            text = hide(text, game.JobId, "server")
+        end)
+        pcall(function()
+            for _, player in Env.Players:GetPlayers() do
+                if player ~= Env.Player then
+                    text = hide(text, player.Name, "someone")
+                end
+            end
+        end)
+        local me = Env.Player
+        if me then
+            for _, key in { "Name", "DisplayName", "UserId" } do
+                local word = Safe.Read(me, key, "")
+                if key ~= "UserId" or #tostring(word) > 3 then
+                    text = hide(text, word, "player")
+                end
+            end
+        end
+        return text
+    end
+
+    function Report.Text(hub)
+        local lines = {
+            "Emberpine 1.2.0",
+            "Script: " .. Report.Clean(hub.Title),
+            "Executor: " .. say(function()
+                return (identifyexecutor or getexecutorname)()
+            end),
+            "Roblox: " .. say(function()
+                return version()
+            end),
+            "Device: " .. (Screen.Touch and "phone" or "PC"),
+            "Missing: " .. joined(missing()),
+            "Skipped: " .. joined(Safe.Skipped),
+            "",
+            #hub.Logs > 0 and Report.Clean(table.concat(hub.Logs, "\n")) or "The log is empty",
+        }
+        return table.concat(lines, "\n")
+    end
+
+    return Report
+end
+
+Modules.rowmenu = function()
+    local Safe = use("safe")
+    local Env = use("env")
+    local Scope = use("scope")
+    local Screen = use("screen")
+    local Popup = use("popup")
+    local Pointer = use("pointer")
+
+    local Rowmenu = {}
+
+    local width = 210
+
+    local near = { choice = true, number = true, pick = true, slider = true }
+
+    local function plain(item)
+        if item.Rest then
+            return item.Default == true
+        end
+        return item:AtDefault() or near[item.Kind] and select(3, item:Peek(item.Default))
+    end
+
+    function Rowmenu.Items(item)
+        local hub, kind, list = item.Hub, item.Kind, {}
+        if hub.Old or item.Options.Menu == false or item.Place and item.Place.Tab == hub.SettingsTab then
+            return list
+        end
+        local key = item.KeyItem
+        if not Screen.Touch and (kind == "toggle" or kind == "button" and not item.Options.Confirm) then
+            if not key then
+                table.insert(list, { Name = "Set Key", Key = true })
+            elseif key.Own then
+                table.insert(list, {
+                    Name = "Remove Key",
+                    Run = function()
+                        key:Set("None")
+                        hub:DropKey(item)
+                    end,
+                })
+            end
+        end
+        if kind == "toggle" and not item.Options.Risk and hub.Look.List then
+            local pinned = hub:Pinned(item)
+            table.insert(list, {
+                Name = "Pin to Side List",
+                On = pinned,
+                Run = function()
+                    hub:Pin(item, not pinned)
+                end,
+            })
+        end
+        if item.Value ~= nil and not item.Locked and not plain(item) then
+            table.insert(list, {
+                Name = "Back to Default",
+                Run = function()
+                    if not item.Locked then
+                        item:Reset()
+                    end
+                end,
+            })
+        end
+        return list
+    end
+
+    local function listen(scope, item)
+        local hub = item.Hub
+        if Env.Shared.EmberpineCapture or item.KeyItem then
+            return
+        end
+        hub:GiveKey(item)
+        item:Refresh()
+        task.defer(function()
+            local key = item.KeyItem
+            local started = scope.Chip and key and use("controls").Capture(scope, hub, key, scope.Chip)
+            if not started and key and key.Own and key.Value == "None" then
+                hub:DropKey(item)
+            end
+        end)
+    end
+
+    function Rowmenu.Open(scope, item, anchor, note)
+        local hub = item.Hub
+        local list = Rowmenu.Items(item)
+        if #list == 0 or scope.Dead or hub.Closed then
+            return false
+        end
+        local line = (Screen.Phone or Screen.Touch) and 44 or 32
+        local top = 0
+        if note then
+            for part in note:gmatch("[^\n]+") do
+                top += math.ceil(#part / 24) * 18
+            end
+            top = math.min(top, 108) + 10
+        end
+        Popup.Open(hub, anchor, width, #list * line + 10 + top, function(pop, frame)
+            if note then
+                pop:Make("TextLabel", {
+                    Paint = { TextColor3 = "dim" },
+                    Position = UDim2.fromOffset(12, 6),
+                    Size = UDim2.new(1, -24, 0, top - 6),
+                    Text = note,
+                    TextSize = 15,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    TextWrapped = true,
+                    TextYAlignment = Enum.TextYAlignment.Top,
+                }, frame)
+            end
+            for index, entry in list do
+                local button = pop:Make("TextButton", {
+                    BackgroundTransparency = 1,
+                    Corner = 5,
+                    Pad = { 0, 10, 0, 18 },
+                    Paint = { BackgroundColor3 = "line", TextColor3 = "text" },
+                    Position = UDim2.fromOffset(5, 5 + top + (index - 1) * line),
+                    Size = UDim2.new(1, -10, 0, line),
+                    Text = entry.Name,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                }, frame)
+                if entry.On then
+                    pop:Make("Frame", {
+                        AnchorPoint = Vector2.new(0, 0.5),
+                        Corner = 2,
+                        Paint = { BackgroundColor3 = "lamp" },
+                        Position = UDim2.new(0, -12, 0.5, 0),
+                        Size = UDim2.fromOffset(4, 14),
+                    }, button)
+                end
+                pop:Connect(button.MouseEnter, function()
+                    Safe.Put(button, "BackgroundTransparency", 0)
+                end)
+                pop:Connect(button.MouseLeave, function()
+                    Safe.Put(button, "BackgroundTransparency", 1)
+                end)
+                pop:Connect(button.Activated, function()
+                    if hub.Holding then
+                        return
+                    end
+                    Popup.Close(hub)
+                    if entry.Key then
+                        listen(scope, item)
+                    else
+                        entry.Run()
+                    end
+                end)
+            end
+        end)
+        return true
+    end
+
+    local function press(scope, item, object, input)
+        local hub, from = item.Hub, input.Position
+        local wait = Scope.new(scope)
+        local opened, timer = false, nil
+        local function stop()
+            wait:Sweep()
+        end
+        wait:Add(function()
+            if timer then
+                pcall(task.cancel, timer)
+            end
+            if opened then
+                task.delay(0.15, function()
+                    hub.Holding = nil
+                end)
+            end
+        end)
+        local tip = hub.Look.Tips and (item.Tip or item.Kind == "button" and item.Locked) or nil
+        timer = task.delay(tip and 1 or 0.5, function()
+            timer = nil
+            if Pointer.Owner or hub.Popup or not Rowmenu.Open(scope, item, object, tip and tostring(tip)) then
+                stop()
+                return
+            end
+            opened, hub.Holding = true, true
+        end)
+        wait:Connect(Env.Input.InputChanged, function(change)
+            if change == input and not opened then
+                local x, y = change.Position.X - from.X, change.Position.Y - from.Y
+                if x * x + y * y > 100 then
+                    stop()
+                end
+            end
+        end)
+        wait:Connect(Env.Input.InputEnded, function(change)
+            if change == input then
+                stop()
+            end
+        end)
+        task.defer(function()
+            if not wait.Dead then
+                wait:Connect(Env.Input.InputBegan, function(other)
+                    if other ~= input then
+                        stop()
+                    end
+                end)
+            end
+        end)
+        wait:Connect(Env.Input.WindowFocusReleased, stop)
+        if scope.Page then
+            wait:Connect(scope.Page:GetPropertyChangedSignal("CanvasPosition"), function()
+                if not opened then
+                    stop()
+                end
+            end)
+        end
+        return stop
+    end
+
+    function Rowmenu.Bind(scope, item, object)
+        if item.Hub.Old or item.Options.Menu == false then
+            return
+        end
+        local stop
+        scope:Connect(object.InputBegan, function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton2 then
+                if not Env.Shared.EmberpineCapture then
+                    Rowmenu.Open(scope, item, object)
+                end
+            elseif
+                input.UserInputType == Enum.UserInputType.Touch
+                and input.UserInputState ~= Enum.UserInputState.Change
+            then
+                if stop then
+                    stop()
+                end
+                stop = press(scope, item, object, input)
+            end
+        end)
+    end
+
+    return Rowmenu
+end
+
+Modules.safe = function()
+    local Safe = { Skipped = {}, Listeners = {} }
+
+    local seen = {}
+
+    local function nothing() end
+
+    local function silent()
+        return {
+            Connect = function()
+                return { Disconnect = nothing }
+            end,
+        }
+    end
+
+    function Safe.Note(name, problem)
+        if seen[name] then
+            return
+        end
+        seen[name] = tostring(problem)
+        table.insert(Safe.Skipped, name)
+        for listener in table.clone(Safe.Listeners) do
+            listener(name, seen[name])
+        end
+    end
+
+    function Safe.Listen(scope, listener)
+        for _, name in Safe.Skipped do
+            listener(name, seen[name])
+        end
+        Safe.Listeners[listener] = true
+        scope:Add(function()
+            Safe.Listeners[listener] = nil
+        end)
+    end
+
+    local function class(object)
+        local ok, name = pcall(function()
+            return object.ClassName
+        end)
+        return ok and tostring(name) or typeof(object)
+    end
+
+    local function write(object, property, value)
+        object[property] = value
+    end
+
+    function Safe.Put(object, property, value)
+        local ok, problem = pcall(write, object, property, value)
+        if not ok then
+            Safe.Note(class(object) .. "." .. property, problem)
+        end
+        return ok
+    end
+
+    local function fill(object, props)
+        for property, value in props do
+            object[property] = value
+        end
+    end
+
+    function Safe.Fill(object, props)
+        if not pcall(fill, object, props) then
+            for property, value in props do
+                Safe.Put(object, property, value)
+            end
+        end
+    end
+
+    local function read(object, property)
+        return object[property]
+    end
+
+    function Safe.Read(object, property, other)
+        local ok, value = pcall(read, object, property)
+        if not ok then
+            Safe.Note(class(object) .. "." .. property, value)
+        end
+        return if ok and value ~= nil then value else other
+    end
+
+    function Safe.Changed(scope, object, property, handler)
+        local ok, signal = pcall(function()
+            return object:GetPropertyChangedSignal(property)
+        end)
+        if ok then
+            return scope:Connect(signal, handler)
+        end
+        Safe.Note(class(object) .. "." .. property, signal)
+        return nil
+    end
+
+    function Safe.New(name)
+        local ok, object = pcall(Instance.new, name)
+        if ok then
+            return object
+        end
+        if name:sub(1, 2) ~= "UI" then
+            error(object, 0)
+        end
+        Safe.Note(name, object)
+        return {
+            ClassName = name,
+            AbsoluteContentSize = Vector2.zero,
+            Destroy = nothing,
+            GetPropertyChangedSignal = silent,
+        }
+    end
+
+    return Safe
+end
+
 Modules.scope = function()
     local Theme = use("theme")
     local Env = use("env")
+    local Safe = use("safe")
+    local Level = use("level")
+    local Fit = use("fit")
 
     local Scope = {}
     Scope.__index = Scope
 
     local family = "rbxasset://fonts/families/TitilliumWeb.json"
-    Scope.Regular = Font.new(family)
-    Scope.Bold = Font.new(family, Enum.FontWeight.Bold)
+    pcall(function()
+        Scope.Regular = Font.new(family)
+        Scope.Bold = Font.new(family, Enum.FontWeight.Bold)
+    end)
+
+    function Scope.Face(object, bold)
+        if not Scope.Regular or not Safe.Put(object, "FontFace", bold and Scope.Bold or Scope.Regular) then
+            Safe.Put(object, "Font", Enum.Font.TitilliumWeb)
+        end
+    end
 
     local base = {
         Frame = { BorderSizePixel = 0 },
@@ -9749,7 +11968,10 @@ Modules.scope = function()
     end
 
     function Scope:Connect(signal, handler)
-        return self:Add(signal:Connect(handler))
+        return self:Add(signal:Connect(Level.Home and function(...)
+            Level.Raise()
+            handler(...)
+        end or handler))
     end
 
     function Scope.Drop(thing)
@@ -9759,7 +11981,7 @@ Modules.scope = function()
         elseif kind == "RBXScriptConnection" then
             thing:Disconnect()
         elseif kind == "function" then
-            local ok, problem = pcall(thing)
+            local ok, problem = Level.Call(thing)
             if not ok then
                 warn("Emberpine cleanup: " .. tostring(problem))
             end
@@ -9816,39 +12038,46 @@ Modules.scope = function()
     function Scope:Repaint(entry, property, role)
         if entry[2][property] ~= role then
             entry[2][property] = role
-            entry[1][property] = Theme.Colors[role]
+            Safe.Put(entry[1], property, Theme.Colors[role])
         end
     end
 
     function Scope:Make(class, props, parent)
-        local object = Instance.new(class)
-        local start = base[class]
-        if start then
-            for property, value in start do
-                object[property] = value
-            end
+        local object = Safe.New(class)
+        if base[class] then
+            Safe.Fill(object, base[class])
         end
-        if class == "TextLabel" or class == "TextButton" or class == "TextBox" then
-            object.FontFace = props.Bold and Scope.Bold or Scope.Regular
+        local text = class == "TextLabel" or class == "TextButton" or class == "TextBox"
+        if text then
+            Scope.Face(object, props.Bold)
         end
+        local plain = {}
         for property, value in props do
             if property == "Corner" then
-                local corner = Instance.new("UICorner")
-                corner.CornerRadius = UDim.new(0, value)
+                local corner = Safe.New("UICorner")
+                Safe.Put(corner, "CornerRadius", UDim.new(0, value))
                 corner.Parent = object
             elseif property == "Pad" then
-                local pad = Instance.new("UIPadding")
-                pad.PaddingTop, pad.PaddingRight = UDim.new(0, value[1]), UDim.new(0, value[2])
-                pad.PaddingBottom, pad.PaddingLeft = UDim.new(0, value[3]), UDim.new(0, value[4])
+                local pad = Safe.New("UIPadding")
+                Safe.Fill(pad, {
+                    PaddingTop = UDim.new(0, value[1]),
+                    PaddingRight = UDim.new(0, value[2]),
+                    PaddingBottom = UDim.new(0, value[3]),
+                    PaddingLeft = UDim.new(0, value[4]),
+                })
                 pad.Parent = object
             elseif property == "Paint" then
                 self:Paint(object, value, props.Fade)
             elseif property ~= "Fade" and property ~= "Bold" then
-                object[property] = value
+                plain[property] = value
             end
         end
+        Safe.Fill(object, plain)
         object.Parent = parent
         self.Made[object] = true
+        if text then
+            Fit.Add(object)
+        end
         if not parent or not self.Made[parent] then
             self:Add(object)
         end
@@ -9863,15 +12092,18 @@ Modules.scope = function()
                 playing[object]:Cancel()
                 playing[object] = nil
             end
-            for property, value in goal do
-                object[property] = value
-            end
+            Safe.Fill(object, goal)
             return
         end
-        local tween =
-            Env.Tween:Create(object, TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), goal)
-        playing[object] = tween
-        tween:Play()
+        local ok = pcall(function()
+            local tween =
+                Env.Tween:Create(object, TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), goal)
+            playing[object] = tween
+            tween:Play()
+        end)
+        if not ok then
+            Safe.Fill(object, goal)
+        end
     end
 
     return Scope
@@ -9879,6 +12111,7 @@ end
 
 Modules.screen = function()
     local Env = use("env")
+    local Safe = use("safe")
 
     local Screen = { Size = Vector2.new(1280, 720), Ready = false, Phone = false, Listeners = {} }
 
@@ -9888,12 +12121,12 @@ Modules.screen = function()
 
     local function measure()
         local camera = workspace.CurrentCamera
-        local size = camera and camera.ViewportSize
+        local size = camera and Safe.Read(camera, "ViewportSize", Screen.Size)
         if not size or size.X < least.X or size.Y < least.Y then
             return
         end
         local phone = size.Y < 480 or size.X < 620
-        local touch = Env.Input.TouchEnabled and not Env.Input.MouseEnabled
+        local touch = Safe.Read(Env.Input, "TouchEnabled", false) and not Safe.Read(Env.Input, "MouseEnabled", true)
         if Screen.Ready and size == Screen.Size and phone == Screen.Phone and touch == Screen.Touch then
             return
         end
@@ -9941,7 +12174,7 @@ Modules.screen = function()
             end
             local camera = workspace.CurrentCamera
             if camera then
-                link = scope:Connect(camera:GetPropertyChangedSignal("ViewportSize"), request)
+                link = Safe.Changed(scope, camera, "ViewportSize", request)
             end
             request()
         end
@@ -9971,6 +12204,7 @@ Modules.section = function()
     local Icons = use("icons")
     local Util = use("util")
     local Env = use("env")
+    local Live = use("live")
 
     local Section = {}
     Section.__index = Section
@@ -9980,9 +12214,9 @@ Modules.section = function()
     Tab.__index = Tab
     Tab.Guarded = "tab"
 
-    local common = "Text Id Tip Shown Save Alert Owner Risk"
+    local common = "Text Id Tip Shown Save Alert Owner Risk Menu Words"
     local allowed = {
-        toggle = "Default Changed Run Every Key KeyMode Children Listed",
+        toggle = "Default Changed Run Every Key KeyMode Children Listed Stuck Pin Pause",
         slider = "Default Changed Min Max Step Unit Format",
         pick = "Default Changed Values Many Max Optional Players Empty Display",
         choice = "Default Changed Values",
@@ -10110,10 +12344,29 @@ Modules.section = function()
 
     local check = {}
 
-    function check.toggle(options)
+    local function number(hub, options, name, least, most)
+        local value = options[name]
+        if value == nil then
+            return
+        end
+        local fixed = tonumber(value)
+        if not fixed or fixed ~= fixed then
+            hub:Warn(("%s should be a number, not %s"):format(name, tostring(value)))
+            options[name] = nil
+        else
+            options[name] = math.clamp(fixed, least or -math.huge, most or math.huge)
+        end
+    end
+
+    function check.toggle(options, hub)
         need(options.Run == nil or type(options.Run) == "function", "Run must be a function")
         local mode = options.KeyMode
         need(mode == nil or mode == "Toggle" or mode == "Hold", 'KeyMode is "Toggle" or "Hold"')
+        options.Stuck = options.Stuck or nil
+        number(hub, options, "Stuck", 1)
+        if options.Pin == true and options.Risk then
+            hub:Warn(("%s has Risk, so it cannot be pinned"):format(tostring(options.Text)))
+        end
     end
 
     function check.slider(options)
@@ -10130,28 +12383,11 @@ Modules.section = function()
         local list = {}
         for _, player in Env.Players:GetPlayers() do
             if player ~= Env.Player then
-                table.insert(
-                    list,
-                    player.DisplayName == player.Name and player.Name or player.DisplayName .. " @" .. player.Name
-                )
+                table.insert(list, Util.Person(player))
             end
         end
         table.sort(list)
         return list
-    end
-
-    local function number(hub, options, name, least, most)
-        local value = options[name]
-        if value == nil then
-            return
-        end
-        local fixed = tonumber(value)
-        if not fixed or fixed ~= fixed then
-            hub:Warn(("%s should be a number, not %s"):format(name, tostring(value)))
-            options[name] = nil
-        else
-            options[name] = math.clamp(fixed, least or -math.huge, most or math.huge)
-        end
     end
 
     function check.number(options, hub)
@@ -10234,8 +12470,8 @@ Modules.section = function()
         need(type(options.Names) == "table" and #options.Names > 0, 'stats need Names, like { "Wins", "Losses" }')
     end
 
-    local function free(section, id, owner)
-        local items = section.Hub.Items
+    local function free(section, id, owner, items)
+        items = items or section.Hub.Items
         local long = (section.Tab.Name .. "." .. (section.Title or "") .. "."):gsub("%s", "")
         local choices = { id, long .. id }
         if owner then
@@ -10259,6 +12495,15 @@ Modules.section = function()
 
     local function add(section, kind, options, owner)
         local hub = section.Hub
+        local live
+        if kind == "label" and type(options.Text) == "function" then
+            live, options.Text = options.Text, ""
+        elseif kind == "paragraph" then
+            local slot = options.Body ~= nil and "Body" or "Text"
+            if type(options[slot]) == "function" then
+                live, options[slot] = options[slot], ""
+            end
+        end
         options.Text = options.Text ~= nil and tostring(options.Text) or nil
         if valued[kind] then
             need(options.Text and options.Text ~= "", ("a %s needs a name as its first value"):format(kind))
@@ -10287,6 +12532,16 @@ Modules.section = function()
         )
         item.Spot = spot(section, over, (item.Text:gsub("%s", "")))
         item.Trail = home and item.Alias or id and "#" .. id or item.Spot
+        if live then
+            item:Set(live)
+        end
+        if kind == "button" and not id and not hub.Old then
+            item.Nick = free(section, (item.Text:gsub("%s", "")), owner, hub.Nicks)
+            hub.Nicks[item.Nick] = item
+        end
+        if kind == "toggle" or kind == "button" then
+            hub:Sign(item)
+        end
         if owner then
             item.Owner = owner
             table.insert(owner.Children, item)
@@ -10297,6 +12552,7 @@ Modules.section = function()
         end
         table.insert(section.Items, item)
         if kind == "toggle" and options.Key then
+            hub:DropKey(item)
             item.KeyItem = hub:Register("key", free(section, id .. "Key", owner), {
                 Text = options.Text .. " Key",
                 Default = options.Key == true and "None" or options.Key,
@@ -10310,6 +12566,7 @@ Modules.section = function()
             ))
         end
         if kind == "key" and options.Toggles then
+            hub:DropKey(options.Toggles)
             options.Toggles.KeyItem = item
         end
         hub:Signal("content")
@@ -10395,7 +12652,14 @@ Modules.section = function()
                 end
                 return second
             end
-            return { Title = second ~= nil and first or nil, Body = second ~= nil and tostring(second) or first }
+            return {
+                Title = second ~= nil and first or nil,
+                Body = type(second) == "function" and second or second ~= nil and tostring(second) or first,
+            }
+        elseif type(first) == "function" then
+            second = type(second) == "table" and table.clone(second) or {}
+            second.Body = first
+            return second
         end
         return first
     end
@@ -10553,6 +12817,7 @@ Modules.settings = function()
     local Env = use("env")
     local Theme = use("theme")
     local Util = use("util")
+    local Report = use("report")
 
     local Settings = {}
 
@@ -10564,6 +12829,26 @@ Modules.settings = function()
                 hub:Say("That did not work", problem, "bad")
             end
         end
+    end
+
+    local function summary(count, on)
+        local text = count == 1 and "1 setting changes." or count .. " settings change."
+        if #on == 0 then
+            return text
+        end
+        local risky, safe = {}, {}
+        for _, item in on do
+            table.insert(item.Options.Risk and risky or safe, item.Text .. (item.Options.Risk and " (Risky)" or ""))
+        end
+        local names = table.move(safe, 1, #safe, #risky + 1, table.clone(risky))
+        local shown = table.concat(names, ", ", 1, math.min(5, #names))
+        if #names > 5 then
+            shown ..= (" and %d more"):format(#names - 5)
+            if #risky > 5 then
+                shown ..= (" (%d of them risky)"):format(#risky - 5)
+            end
+        end
+        return text .. "\nTurns on: " .. shown
     end
 
     local function saving(hub, tab)
@@ -10599,9 +12884,30 @@ Modules.settings = function()
         )
         local remove = configs:Button("Hold to Delete", { Confirm = true, Tip = "Deletes this config for good." })
 
-        local busy = false
+        local busy, back = false, nil
         local say = said(hub)
-        local function sync()
+        local sync
+        local function loaded(kept, text, made)
+            if hub.Closed then
+                return
+            end
+            if back then
+                back:Close()
+            end
+            back = hub:Say(text, {
+                Always = true,
+                Button = "Undo",
+                Kind = "good",
+                Pressed = function()
+                    local ok, problem = config:Return(kept)
+                    if ok and made and made ~= kept.Current then
+                        ok, problem = config:Delete(made)
+                    end
+                    say(ok, problem, "Undone")
+                end,
+            })
+        end
+        function sync()
             busy = true
             local names = config:List()
             if config.Current and not table.find(names, config.Current) then
@@ -10621,8 +12927,13 @@ Modules.settings = function()
         end
         list:On(function(value)
             if not busy and value ~= "" and value ~= config.Current then
+                local kept = config:Keep()
                 local ok, problem = config:Load(value)
-                say(ok, problem, "Loaded " .. value)
+                if ok then
+                    loaded(kept, "Loaded " .. value)
+                else
+                    say(ok, problem)
+                end
                 sync()
             end
         end)
@@ -10642,9 +12953,14 @@ Modules.settings = function()
                 say(false, "Pick a config first")
                 return
             end
+            local kept = config:Keep()
             config.Dirty = false
             local ok, problem = config:Load(current)
-            say(ok, problem, "Loaded " .. current)
+            if ok then
+                loaded(kept, "Loaded " .. current)
+            else
+                say(ok, problem)
+            end
         end
         start:On(function(on)
             if busy then
@@ -10698,11 +13014,40 @@ Modules.settings = function()
                 Tip = "Paste a friend's code and press Enter.",
             }
         )
+        local asking = false
         code:On(function(text)
-            if text ~= "" then
-                code:Set("")
-                local ok, problem = config:Import(text)
-                say(ok, problem, "Loaded the shared setup")
+            if text == "" then
+                return
+            end
+            code:Set("")
+            if asking then
+                return
+            end
+            local ok, map, _, keys = config:Open(text)
+            if not ok then
+                say(false, map)
+                return
+            end
+            local count, on = config:Compare(map, keys)
+            if count > 0 then
+                asking = true
+                local answer = hub:Ask({
+                    No = "Cancel",
+                    Text = summary(count, on),
+                    Title = "Use this shared setup?",
+                    Yes = "Use It",
+                })
+                asking = false
+                if answer ~= "Use It" or hub.Closed then
+                    return
+                end
+            end
+            local kept = config:Keep()
+            local done, problem = config:Import(text)
+            if done then
+                loaded(kept, "Loaded the shared setup", config.Current)
+            else
+                say(done, problem)
             end
         end)
     end
@@ -10743,11 +13088,13 @@ Modules.settings = function()
                 end
             end)
         end
-        hub.Scope:Connect(Env.Teleport.TeleportInitFailed, function(player, _, message)
-            if player == Env.Player then
-                hub:Say("Teleport failed", tostring(message or ""), "bad")
-            end
-        end)
+        if Env.Teleport then
+            hub.Scope:Connect(Env.Teleport.TeleportInitFailed, function(player, _, message)
+                if player == Env.Player then
+                    hub:Say("Teleport failed", tostring(message or ""), "bad")
+                end
+            end)
+        end
         box:Button("Copy Server", {
             Tip = "Copies a line that joins this server. Send it to a friend.",
             Pressed = function()
@@ -10853,7 +13200,7 @@ Modules.settings = function()
                 Id = "Emberpine.Size",
                 Save = false,
                 Tip = "Makes the whole menu smaller or bigger.",
-                Values = { "S", "M", "L" },
+                Values = { "S", "M", "L", "XL" },
             })
             :On(function(value)
                 hub:SetLook("Size", value)
@@ -10882,6 +13229,21 @@ Modules.settings = function()
                 hub:SetLook("Key", value)
             end
         end)
+        if not hub.Old then
+            local pause = menu:Toggle("Pause Everything", {
+                Id = "Emberpine.Pause",
+                Key = look.Pause or true,
+                Save = false,
+                Tip = "Turns off what is on. Switch it back to go on.",
+            })
+            pause:On(function(on)
+                hub:Pause(on)
+            end)
+            pause.KeyItem:On(function()
+                local own = pause.KeyItem
+                hub:SetLook("Pause", own.Value ~= "None" and own:Saved() or nil)
+            end)
+        end
         menu:Toggle(
             "Side List",
             {
@@ -10916,19 +13278,17 @@ Modules.settings = function()
             Half = true,
             Tip = "Puts the menu back in the middle.",
             Pressed = function()
+                hub.Window.Slip = 0
                 hub:SetLook("Dock", nil)
                 hub:SetLook("Place", nil)
+                hub:Signal("look")
             end,
         })
         menu:Button("Copy Log", {
             Half = true,
             Tip = "Copies recent errors, for asking for help.",
             Pressed = function()
-                said(hub)(
-                    Env.Copy(table.concat(hub.Logs, "\n")),
-                    "This executor cannot copy",
-                    #hub.Logs == 0 and "The log is empty" or "Copied"
-                )
+                said(hub)(Env.Copy(Report.Text(hub)), "This executor cannot copy", "Copied")
             end,
         })
         menu:Button("Hold to Unload", {
@@ -10968,6 +13328,7 @@ end
 Modules.shows = function()
     local Item = use("item")
     local Util = use("util")
+    local Live = use("live")
 
     local Shows = {}
 
@@ -10987,20 +13348,42 @@ Modules.shows = function()
     local Label = class("label")
 
     function Label:Set(text)
-        self:SetText(tostring(text))
+        if type(text) == "function" then
+            Live.Put(self, "Text", "Label", text, function(value)
+                Item.SetText(self, value == nil and "" or value)
+            end)
+            return
+        end
+        Live.Drop(self, "Text")
+        Item.SetText(self, text)
     end
+
+    Label.SetText = Label.Set
 
     local Paragraph = class("paragraph")
 
-    function Paragraph:Set(body)
-        self.Options.Body = Util.Body(body) or ""
+    local function body(self, value)
+        self.Options.Body = Util.Body(value) or ""
         self:Refresh()
+    end
+
+    function Paragraph:Set(value)
+        if type(value) == "function" then
+            Live.Put(self, "Body", tostring(self.Options.Title or "Paragraph"), value, function(found)
+                if self.Options.Body ~= (Util.Body(found) or "") then
+                    body(self, found)
+                end
+            end)
+            return
+        end
+        Live.Drop(self, "Body")
+        body(self, value)
     end
 
     Paragraph.SetText = Paragraph.Set
 
     local Code = class("code")
-    Code.Set, Code.SetText = Paragraph.Set, Paragraph.Set
+    Code.Set, Code.SetText = body, body
 
     local Progress = class("progress")
 
@@ -11047,11 +13430,26 @@ Modules.shows = function()
 
     local Stats = class("stats")
 
+    local function cell(self, name, value)
+        if type(value) ~= "function" then
+            Live.Drop(self, name)
+            return tostring(value)
+        end
+        Live.Put(self, name, tostring(name), value, function(found)
+            found = found ~= nil and tostring(found) or nil
+            if self.Cells[name] ~= found then
+                self.Cells[name] = found
+                self:Refresh()
+            end
+        end)
+        return self.Cells[name]
+    end
+
     function Stats:Set(name, value)
         self.Cells = self.Cells or {}
         if type(name) == "table" then
             for key, entry in name do
-                self.Cells[key] = tostring(entry)
+                self.Cells[key] = cell(self, key, entry)
             end
         else
             if not table.find(self.Options.Names, name) then
@@ -11064,7 +13462,7 @@ Modules.shows = function()
                     2
                 )
             end
-            value = tostring(value)
+            value = cell(self, name, value)
             if self.Cells[name] == value then
                 return
             end
@@ -11132,22 +13530,35 @@ end
 
 Modules.surface = function()
     local Screen = use("screen")
+    local Safe = use("safe")
+    local Fit = use("fit")
 
     local Surface = {}
 
     local sizes = { S = 0.88, M = 1, L = 1.15 }
 
     function Surface.Factor(hub)
+        if hub.Look.Size == "XL" then
+            local area = Surface.Area(hub)
+            local fits = math.min((area.X - 24) / 600, (area.Y - 24) / 400)
+            return math.clamp(math.floor(fits * 100) / 100, sizes.L, 1.5)
+        end
         return sizes[hub.Look.Size] or 1
     end
 
     function Surface.Scale(hub, scope, object)
-        local scale = Instance.new("UIScale")
-        scale.Scale = Surface.Factor(hub)
+        local scale = Safe.New("UIScale")
+        Safe.Put(scale, "Scale", Surface.Factor(hub))
         scale.Parent = object
-        hub:Listen("look", scope, function()
-            scale.Scale = Surface.Factor(hub)
-        end)
+        Fit.Scales[object] = scale
+        local function fit()
+            Safe.Put(scale, "Scale", Surface.Factor(hub))
+            if hub.Look.Size == "XL" and Fit.Big() then
+                Fit.All()
+            end
+        end
+        hub:Listen("look", scope, fit)
+        Screen.Watch(scope, fit)
         return scale
     end
 
@@ -11183,6 +13594,8 @@ Modules.surface = function()
 end
 
 Modules.theme = function()
+    local Safe = use("safe")
+
     local Theme = {
         Order = { "Pine", "Clay", "Black", "Violet", "Harbor", "Plum", "Slate", "Contrast" },
         Name = "Pine",
@@ -11292,13 +13705,14 @@ Modules.theme = function()
     end
 
     function Theme.Apply(entry)
-        local object = entry[1]
+        local props = {}
         for property, role in entry[2] do
-            object[property] = Theme.Colors[role]
+            props[property] = Theme.Colors[role]
         end
         if entry[3] then
-            object.BackgroundTransparency = (1 - Theme.Visibility) * entry[3]
+            props.BackgroundTransparency = (1 - Theme.Visibility) * entry[3]
         end
+        Safe.Fill(entry[1], props)
     end
 
     local function blend()
@@ -11353,6 +13767,7 @@ Modules.tip = function()
     local Env = use("env")
     local Scope = use("scope")
     local Surface = use("surface")
+    local Safe = use("safe")
 
     local Tip = {}
 
@@ -11388,8 +13803,8 @@ Modules.tip = function()
                 TextWrapped = true,
                 ZIndex = 90,
             })
-            local limit = Instance.new("UISizeConstraint")
-            limit.MaxSize = Vector2.new(280, math.huge)
+            local limit = Safe.New("UISizeConstraint")
+            Safe.Put(limit, "MaxSize", Vector2.new(280, math.huge))
             limit.Parent = label
             Surface.Scale(hub, scope, label)
             label.Visible = false
@@ -11435,7 +13850,7 @@ Modules.tip = function()
                 end)
             end
             scope:Connect(object.MouseEnter, function()
-                if Env.Input.MouseEnabled then
+                if Safe.Read(Env.Input, "MouseEnabled", true) then
                     begin(0.35)
                 end
             end)
@@ -11465,6 +13880,7 @@ Modules.toast = function()
     local Scope = use("scope")
     local Screen = use("screen")
     local Surface = use("surface")
+    local Level = use("level")
 
     local Toast = {}
     Toast.__index = Toast
@@ -11665,7 +14081,7 @@ Modules.toast = function()
                 self:Close(entry)
                 if pressed then
                     task.spawn(function()
-                        local ok, problem = pcall(pressed)
+                        local ok, problem = Level.Call(pressed)
                         if not ok then
                             self.Hub:Log(entry.Title .. ": " .. tostring(problem))
                         end
@@ -11708,7 +14124,197 @@ Modules.toast = function()
     return Toast
 end
 
+Modules.turns = function()
+    local Level = use("level")
+    local Turns = {}
+
+    local parents = setmetatable({}, { __mode = "kv" })
+
+    function Turns.Under(child, parent)
+        parents[child] = parent
+    end
+
+    local function text(place)
+        return "After " .. tostring(place.Item.Text)
+    end
+
+    local function label(place)
+        for _, entry in place.Line do
+            local job = entry.Job
+            local asked, item = job.Asked, job.Item
+            if job.Live and asked and (not asked.Text or item.State == "waiting" and item.Status == asked.Text) then
+                asked.Text = text(place)
+                item:Mark("waiting", asked.Text)
+            end
+        end
+    end
+
+    local function hold(place, job, thread)
+        place.Job, place.Item = job, job.Item
+        place.Holders[thread] = (place.Holders[thread] or 0) + 1
+    end
+
+    local function leave(job)
+        local asked, item = job.Asked, job.Item
+        if not asked then
+            return
+        end
+        asked.Count -= 1
+        if asked.Count == 0 then
+            job.Asked = nil
+            if job.Live and item.State == "waiting" and item.Status == asked.Text then
+                item:Mark(asked.State, asked.Status)
+            end
+        end
+    end
+
+    local function prune(place)
+        for index = #place.Line, 1, -1 do
+            local entry = place.Line[index]
+            if coroutine.status(entry.Thread) == "dead" then
+                table.remove(place.Line, index)
+                leave(entry.Job)
+            end
+        end
+        for thread in table.clone(place.Holders) do
+            if coroutine.status(thread) == "dead" then
+                place.Holders[thread] = nil
+            end
+        end
+        if next(place.Holders) == nil then
+            place.Job = nil
+        end
+    end
+
+    local function following(hub, place)
+        if place.Job or hub.Closing or hub.Pausing then
+            return nil
+        end
+        for index, entry in place.Line do
+            if entry.Job.Item.Value ~= false then
+                return table.remove(place.Line, index)
+            end
+        end
+        return nil
+    end
+
+    local function pass(hub, name, place)
+        prune(place)
+        local entry = following(hub, place)
+        while entry do
+            if entry.Job.Live and coroutine.status(entry.Thread) == "suspended" then
+                hold(place, entry.Job, entry.Thread)
+                label(place)
+                entry.Wake(true)
+                return
+            end
+            entry = following(hub, place)
+        end
+        if place.Job then
+            label(place)
+        elseif #place.Line == 0 and hub.Turns[name] == place then
+            hub.Turns[name] = nil
+        end
+    end
+
+    local function watch(hub, name, place)
+        if place.Watched then
+            return
+        end
+        place.Watched = true
+        hub.Scope:Add(task.spawn(function()
+            repeat
+                task.wait(0.25)
+                pass(hub, name, place)
+            until #place.Line == 0 or hub.Closed
+            place.Watched = false
+            hub.Scope.Held[coroutine.running()] = nil
+        end))
+    end
+
+    local function inside(place, thread)
+        while thread do
+            if place.Holders[thread] then
+                return true
+            end
+            thread = parents[thread]
+        end
+        return false
+    end
+
+    local function queue(job, hub, name, place, thread)
+        local item, entry = job.Item, { Job = job, Thread = thread }
+        job.Asked = job.Asked or { State = item.State, Status = item.Status, Count = 0 }
+        job.Asked.Count += 1
+        table.insert(place.Line, entry)
+        label(place)
+        watch(hub, name, place)
+        local got = job:Park(nil, false, function(wake)
+            entry.Wake = wake
+        end)
+        if not got then
+            local at = table.find(place.Line, entry)
+            if at then
+                table.remove(place.Line, at)
+            end
+        end
+        leave(job)
+        return got
+    end
+
+    function Turns.Take(job, name, run)
+        if type(name) ~= "string" or type(run) ~= "function" then
+            Level.Fail('Emberpine: Turn needs a name and a function, like job:Turn("Walk", function() end)')
+        end
+        local hub, thread = job.Item.Hub, coroutine.running()
+        hub.Turns = hub.Turns or {}
+        for other, place in hub.Turns do
+            if other ~= name and inside(place, thread) then
+                Level.Fail(("Emberpine: %q cannot start inside %q. End one turn before the next."):format(name, other))
+            end
+        end
+        local place = hub.Turns[name]
+        if place then
+            prune(place)
+        else
+            place = { Holders = {}, Line = {} }
+            hub.Turns[name] = place
+        end
+        if place.Job == job or not place.Job and #place.Line == 0 then
+            hold(place, job, thread)
+        elseif not queue(job, hub, name, place, thread) then
+            return false
+        end
+        local got = table.pack(Level.Call(run, job))
+        local count = place.Holders[thread]
+        if count then
+            place.Holders[thread] = count > 1 and count - 1 or nil
+            pass(hub, name, place)
+        end
+        if not got[1] then
+            error(got[2], 0)
+        end
+        return true, table.unpack(got, 2, got.n)
+    end
+
+    function Turns.End(job)
+        local hub = job.Item.Hub
+        for name, place in table.clone(hub.Turns or {}) do
+            if place.Job == job then
+                for thread in table.clone(place.Holders) do
+                    pcall(task.cancel, thread)
+                end
+                pass(hub, name, place)
+            end
+        end
+    end
+
+    return Turns
+end
+
 Modules.util = function()
+    local Level = use("level")
+
     local Util = {}
 
     function Util.Escape(text)
@@ -11771,7 +14377,7 @@ Modules.util = function()
     end
 
     function Util.Names(source)
-        local ok, found = pcall(source)
+        local ok, found = Level.Call(source)
         if not ok then
             return nil, found
         end
@@ -11783,6 +14389,10 @@ Modules.util = function()
             table.insert(list, tostring(value))
         end
         return list
+    end
+
+    function Util.Person(player)
+        return player.DisplayName == player.Name and player.Name or player.DisplayName .. " @" .. player.Name
     end
 
     function Util.Body(value)
@@ -11886,27 +14496,57 @@ Modules.util = function()
         return table.concat(lines, "\n")
     end
 
+    local function distance(word, other)
+        local above, row = nil, {}
+        for column = 0, #other do
+            row[column] = column
+        end
+        for line = 1, #word do
+            local letter, now = word:byte(line), { [0] = line }
+            for column = 1, #other do
+                local match = other:byte(column)
+                local least =
+                    math.min(row[column] + 1, now[column - 1] + 1, row[column - 1] + (letter == match and 0 or 1))
+                if above and column > 1 and letter == other:byte(column - 1) and word:byte(line - 1) == match then
+                    least = math.min(least, above[column - 2] + 1)
+                end
+                now[column] = least
+            end
+            above, row = row, now
+        end
+        return row[#other]
+    end
+
+    function Util.Apart(typed, name)
+        typed, name = typed:lower():sub(1, 40), name:lower()
+        local short = typed:gsub("%s", "")
+        local least = distance(short, (name:gsub("%s", "")))
+        for part in name:gmatch("%S+") do
+            least = math.min(least, distance(short, part) + 0.5)
+        end
+        return least <= (#short < 4 and 1.5 or math.max(2.5, #short // 3)) and least or nil
+    end
+
+    function Util.Pad(value)
+        local name = value:match("^Button(%w+)$") or value:match("^DPad(%w+)$")
+        return name and "Pad " .. name or value
+    end
+
+    function Util.PadKey(input)
+        local kind, key = input.UserInputType, input.KeyCode
+        if not kind or not kind.Name:find("^Gamepad%d$") or not key then
+            return nil
+        end
+        return Util.Pad(key.Name) ~= key.Name and key.Name or nil
+    end
+
     function Util.Closest(word, choices)
         local best, score
         word = tostring(word):lower()
         for _, choice in choices do
-            local other = tostring(choice):lower()
-            local row = {}
-            for column = 0, #other do
-                row[column] = column
-            end
-            for i = 1, #word do
-                local corner = row[0]
-                row[0] = i
-                for column = 1, #other do
-                    local above = row[column]
-                    local cost = word:byte(i) == other:byte(column) and 0 or 1
-                    row[column] = math.min(above + 1, row[column - 1] + 1, corner + cost)
-                    corner = above
-                end
-            end
-            if not score or row[#other] < score then
-                best, score = choice, row[#other]
+            local apart = distance(word, tostring(choice):lower())
+            if not score or apart < score then
+                best, score = choice, apart
             end
         end
         if score and score <= math.max(2, #word // 3) then
@@ -11930,6 +14570,8 @@ Modules.window = function()
     local Popup = use("popup")
     local Lamp = use("lamp")
     local Util = use("util")
+    local Safe = use("safe")
+    local Menus = use("menus")
 
     local Window = {}
     Window.__index = Window
@@ -12011,6 +14653,7 @@ Modules.window = function()
         if self.Frame then
             self.Frame.Visible = hub.Open
             if not hub.Open then
+                self.Slip = nil
                 Popup.Close(hub)
                 hub.Tip.Hide()
             end
@@ -12143,13 +14786,14 @@ Modules.window = function()
             Size = UDim2.fromOffset(14, 2),
         }, hide)
         hub.Tip.Bind(scope, hide, function()
-            return Screen.Touch and "Hide the menu." or "Hide the menu. " .. hub.Look.Key .. " opens it again."
+            return Screen.Touch and "Hide the menu."
+                or "Hide the menu. " .. Util.Pad(hub.Look.Key) .. " opens it again."
         end)
         scope:Connect(hide.MouseEnter, function()
-            hide.BackgroundTransparency = 0
+            Safe.Put(hide, "BackgroundTransparency", 0)
         end)
         scope:Connect(hide.MouseLeave, function()
-            hide.BackgroundTransparency = 1
+            Safe.Put(hide, "BackgroundTransparency", 1)
         end)
         scope:Connect(hide.Activated, function()
             hub:Toggle(false)
@@ -12310,6 +14954,10 @@ Modules.window = function()
             width, height = math.floor(math.max(width, least.X)), math.floor(math.max(height, least.Y))
             local x = tonumber(place.X) or (area.X - width * factor) / 2
             local y = tonumber(place.Y) or (area.Y - height * factor) / 2
+            if not place.X and hub.Open then
+                self.Slip = self.Slip or Menus.Slip(hub, x, y, width * factor, height * factor)
+                x, y = x + self.Slip, y + self.Slip
+            end
             x, y = Surface.Clamp(hub, x, y, width * factor, height * factor)
             frame.Position, frame.Size = UDim2.fromOffset(math.round(x), math.round(y)), UDim2.fromOffset(width, height)
         end
@@ -12338,8 +14986,10 @@ Modules.window = function()
         self.Body.Position, self.Body.Size = UDim2.fromOffset(rail + 1, 52), UDim2.new(1, -rail - 1, 1, -52 - foot)
         self.Base.Visible = foot > 0
         self.Base.Size = UDim2.new(1, 0, 0, foot)
-        self.Lead.Visible = not small
-        local start = small and 12 or rail + 12
+        self.Lead.Visible = not small or self.Hub.Paused
+        self.Lead.Size = UDim2.new(0, small and 56 or 140, 1, 0)
+        self:Status()
+        local start = small and (self.Hub.Paused and 80 or 12) or rail + 12
         self.Strip.Position, self.Strip.Size = UDim2.fromOffset(start, 1), UDim2.new(1, -start - 26, 1, -1)
         local single = width - rail < 470
         if self.Single ~= single then
@@ -12360,7 +15010,11 @@ Modules.window = function()
             return
         end
         local size = self.Single and UDim2.fromScale(1, 0) or UDim2.new(0.5, -6, 0, 0)
-        pair.Layout.FillDirection = self.Single and Enum.FillDirection.Vertical or Enum.FillDirection.Horizontal
+        Safe.Put(
+            pair.Layout,
+            "FillDirection",
+            self.Single and Enum.FillDirection.Vertical or Enum.FillDirection.Horizontal
+        )
         pair.Left.Size, pair.Right.Size = size, size
     end
 
@@ -12438,8 +15092,8 @@ Modules.window = function()
     function Window:Pick()
         for tab, entry in self.Buttons or {} do
             local on = tab == self.Tab and self.Query == ""
-            entry.Button.BackgroundTransparency = on and 0 or 1
-            entry.Label.FontFace = on and Scope.Bold or Scope.Regular
+            Safe.Put(entry.Button, "BackgroundTransparency", on and 0 or 1)
+            Scope.Face(entry.Label, on)
             self.RailScope:Repaint(entry.LabelPaint, "TextColor3", on and "text" or "dim")
             if entry.IconPaint then
                 self.RailScope:Repaint(entry.IconPaint, "ImageColor3", on and "text" or "dim")
@@ -12681,13 +15335,13 @@ Modules.window = function()
                 make()
             end
             body.Visible = not section.Closed or not section.Title
-            pad.PaddingTop = UDim.new(0, (section.Title or section.Side == "top") and 0 or 7)
+            Safe.Put(pad, "PaddingTop", UDim.new(0, (section.Title or section.Side == "top") and 0 or 7))
             if head then
                 head.Visible = section.Title ~= nil
                 head.Text = section.Title or ""
             end
             if arrow then
-                arrow.Rotation = section.Closed and -90 or 0
+                Safe.Put(arrow, "Rotation", section.Closed and -90 or 0)
             end
         end
         hub:Listen("titles", scope, titles)
@@ -12729,6 +15383,43 @@ Modules.window = function()
         end
     end
 
+    local function score(item, text)
+        local options, place = item.Options, item.Place
+        local tab = place.Tab
+        local name = item.Text:lower()
+        local parts = { name, item.Tip or "", place.Title or "", tab.Name, tab.Parent and tab.Parent.Name or "" }
+        local extra = (Util.Body(options.Words) or ""):lower()
+        table.insert(parts, extra)
+        for index, part in parts do
+            part = tostring(part):lower()
+            parts[index] = part .. "\n" .. part:gsub("%s", "")
+        end
+        local rest, squeezed = table.concat(parts, "\n"), name:gsub("%s", "")
+        local named, worded = true, true
+        for word in text:gmatch("%S+") do
+            if not name:find(word, 1, true) and not squeezed:find(word, 1, true) then
+                named = false
+                worded = worded and extra:find(word, 1, true) ~= nil
+                local found = rest:find(word, 1, true) ~= nil
+                for index = 1, found and 0 or math.min(#(item.Values or {}), 200) do
+                    local value = item.Values[index]:lower()
+                    if value:find(word, 1, true) or value:gsub("%s", ""):find(word, 1, true) then
+                        found = true
+                        break
+                    end
+                end
+                if not found then
+                    return nil
+                end
+            end
+        end
+        if not named then
+            return worded and 4 or 5
+        end
+        local whole = text:gsub("%s", "")
+        return squeezed == whole and 1 or squeezed:sub(1, #whole) == whole and 2 or 3
+    end
+
     function Window:Search(text, again)
         text = text:lower():gsub("^%s+", ""):gsub("%s+$", "")
         if text == self.Query and not again then
@@ -12746,45 +15437,67 @@ Modules.window = function()
         local view = self:Page()
         self.Results = view
         local pair = self:Pair(view)
-        local groups, order, found = {}, {}, 0
-        for _, item in self.Hub.Order do
+        local groups, order, hits, names = {}, {}, {}, {}
+        for index, item in self.Hub.Order do
             local place = item.Place
             if
                 place
                 and not hidden(place.Tab)
                 and item.Kind ~= "custom"
                 and item.Text ~= ""
-                and found < 40
                 and item:Visible()
-                and not (item.Kind == "key" and item.Options.Toggles)
+                and not (item.Kind == "key" and (item.Options.Toggles or item.Own))
             then
-                local words = (item.Text .. " " .. (item.Tip or "") .. " " .. (place.Title or "")):lower()
-                if words:find(text, 1, true) then
-                    found += 1
-                    if not groups[place] then
-                        groups[place] = {
-                            Hub = self.Hub,
-                            Title = place.Title or item.Text,
-                            Items = {},
-                            Folds = false,
-                            From = place.Tab.Name,
-                        }
-                        table.insert(order, groups[place])
-                    end
-                    table.insert(groups[place].Items, item)
+                local rank = score(item, text)
+                if rank then
+                    table.insert(hits, { Item = item, Rank = rank, Index = index })
+                else
+                    table.insert(names, { Item = item, Index = index })
                 end
             end
+        end
+        local close = #hits == 0
+        if close then
+            for _, entry in names do
+                entry.Rank = Util.Apart(text, entry.Item.Text)
+                if entry.Rank then
+                    table.insert(hits, entry)
+                end
+            end
+        end
+        table.sort(hits, function(a, b)
+            if a.Rank ~= b.Rank then
+                return a.Rank < b.Rank
+            end
+            return a.Index < b.Index
+        end)
+        for at = 1, math.min(#hits, close and 5 or 40) do
+            local item = hits[at].Item
+            local place = item.Place
+            if not groups[place] then
+                groups[place] = {
+                    Hub = self.Hub,
+                    Title = place.Title or item.Text,
+                    Items = {},
+                    Folds = false,
+                    From = place.Tab.Name,
+                }
+                table.insert(order, groups[place])
+            end
+            table.insert(groups[place].Items, item)
         end
         for index, group in order do
             group.Title = ("%s, in %s"):format(group.Title, group.From)
             self:Card(view, group, index % 2 == 1 and pair.Left or pair.Right, index).Fill()
         end
-        if found == 0 then
+        if close then
+            local near = #hits > 0
             view.Scope:Make("TextLabel", {
-                LayoutOrder = 2,
+                LayoutOrder = near and 0 or 2,
                 Paint = { TextColor3 = "dim" },
-                Size = UDim2.new(1, 0, 0, 90),
-                Text = "No setting matches that. Try a shorter word.",
+                Size = UDim2.new(1, 0, 0, near and 40 or 90),
+                Text = near and "Nothing has that name. These are close:"
+                    or "No setting matches that. Try a shorter word.",
                 TextWrapped = true,
                 TextXAlignment = middle,
             }, view.Frame)
@@ -12816,8 +15529,12 @@ Modules.window = function()
                     return
                 end
                 local gap = row.Frame.AbsolutePosition.Y - view.Frame.AbsolutePosition.Y
-                view.Frame.CanvasPosition = Vector2.new(0, math.max(0, view.Frame.CanvasPosition.Y + gap - 60))
-                row.Frame.BackgroundTransparency = 0
+                Safe.Put(
+                    view.Frame,
+                    "CanvasPosition",
+                    Vector2.new(0, math.max(0, Safe.Read(view.Frame, "CanvasPosition", Vector2.zero).Y + gap - 60))
+                )
+                Safe.Put(row.Frame, "BackgroundTransparency", 0)
                 task.wait(0.35)
                 if not row.Dead then
                     row:Tween(row.Frame, 0.5, { BackgroundTransparency = 1 })
@@ -12831,10 +15548,9 @@ Modules.window = function()
             return
         end
         local hub = self.Hub
-        local active, seen, stuck = hub:Active(), {}, 0
+        local active, seen = hub:Active(), {}
         for index, item in active do
             seen[item] = true
-            stuck += item.State == "problem" and 1 or 0
             local job = self.Jobs[item]
             if not job then
                 local scope = Scope.new(self.Scope)
@@ -12862,7 +15578,7 @@ Modules.window = function()
                 end)
                 self.Jobs[item] = job
             end
-            job.Button.LayoutOrder = item.State == "problem" and index - 1000 or index
+            Safe.Put(job.Button, "LayoutOrder", item.State == "problem" and index - 1000 or index)
             job.Lamp(item.State)
         end
         for item, job in table.clone(self.Jobs) do
@@ -12871,7 +15587,23 @@ Modules.window = function()
                 self.Jobs[item] = nil
             end
         end
+        if self.Halted ~= hub.Paused then
+            self.Halted = hub.Paused
+            self:Arrange()
+        end
+        self:Status()
+        self:Clock()
+    end
+
+    function Window:Status()
+        local active, stuck = self.Hub:Active(), 0
+        for _, item in active do
+            stuck += item.State == "problem" and 1 or 0
+        end
         local text = #active == 0 and "Nothing running" or #active .. " running"
+        if self.Hub.Paused then
+            text = (#active == 0 or self.Small) and "Paused" or "Paused, " .. text
+        end
         if stuck > 0 then
             text ..= (', <b><font color="%s">%d %s you</font></b>'):format(
                 use("theme").Hex("bad"),
@@ -12880,7 +15612,6 @@ Modules.window = function()
             )
         end
         self.Lead.Text = text
-        self:Clock()
     end
 
     function Window:Clock()

@@ -1,5 +1,6 @@
 local Item = use("item")
 local Util = use("util")
+local Live = use("live")
 
 local Shows = {}
 
@@ -19,20 +20,42 @@ end
 local Label = class("label")
 
 function Label:Set(text)
-    self:SetText(tostring(text))
+    if type(text) == "function" then
+        Live.Put(self, "Text", "Label", text, function(value)
+            Item.SetText(self, value == nil and "" or value)
+        end)
+        return
+    end
+    Live.Drop(self, "Text")
+    Item.SetText(self, text)
 end
+
+Label.SetText = Label.Set
 
 local Paragraph = class("paragraph")
 
-function Paragraph:Set(body)
-    self.Options.Body = Util.Body(body) or ""
+local function body(self, value)
+    self.Options.Body = Util.Body(value) or ""
     self:Refresh()
+end
+
+function Paragraph:Set(value)
+    if type(value) == "function" then
+        Live.Put(self, "Body", tostring(self.Options.Title or "Paragraph"), value, function(found)
+            if self.Options.Body ~= (Util.Body(found) or "") then
+                body(self, found)
+            end
+        end)
+        return
+    end
+    Live.Drop(self, "Body")
+    body(self, value)
 end
 
 Paragraph.SetText = Paragraph.Set
 
 local Code = class("code")
-Code.Set, Code.SetText = Paragraph.Set, Paragraph.Set
+Code.Set, Code.SetText = body, body
 
 local Progress = class("progress")
 
@@ -79,18 +102,33 @@ end
 
 local Stats = class("stats")
 
+local function cell(self, name, value)
+    if type(value) ~= "function" then
+        Live.Drop(self, name)
+        return tostring(value)
+    end
+    Live.Put(self, name, tostring(name), value, function(found)
+        found = found ~= nil and tostring(found) or nil
+        if self.Cells[name] ~= found then
+            self.Cells[name] = found
+            self:Refresh()
+        end
+    end)
+    return self.Cells[name]
+end
+
 function Stats:Set(name, value)
     self.Cells = self.Cells or {}
     if type(name) == "table" then
         for key, entry in name do
-            self.Cells[key] = tostring(entry)
+            self.Cells[key] = cell(self, key, entry)
         end
     else
         if not table.find(self.Options.Names, name) then
             local near = Util.Closest(name, self.Options.Names)
             error(("Emberpine: these stats have no %q.%s"):format(tostring(name), near and (" Did you mean %q?"):format(near) or ""), 2)
         end
-        value = tostring(value)
+        value = cell(self, name, value)
         if self.Cells[name] == value then
             return
         end

@@ -1,5 +1,8 @@
 local Job = use("jobs")
 local Util = use("util")
+local Level = use("level")
+local Guard = use("guard")
+local Env = use("env")
 
 local Item = {}
 Item.__index = Item
@@ -295,7 +298,21 @@ function Item:Fallback()
     return (self.Options.Optional or self.Options.Players) and "" or self.Values[1] or ""
 end
 
+function Item:Pausable()
+    return self.Kind == "toggle" and self.Options.Pause ~= false and self.Place.Tab ~= self.Hub.SettingsTab
+end
+
 function Item:Load(value)
+    if self.Hub.Paused and self:Pausable() then
+        if type(value) ~= "boolean" then
+            value = self.Default
+        end
+        if value and not self.Value then
+            self.Rest = true
+            return false
+        end
+        self.Rest = nil
+    end
     self.Loading = true
     local changed, fits = self:Assign(value)
     self.Loading = nil
@@ -313,9 +330,33 @@ function Item:Load(value)
     return true
 end
 
+function Item:Peek(value)
+    local kept = { "Alpha", "Mode", "Rest", "Value", "Values", "Wanted" }
+    local before, was = self:Saved(), {}
+    for _, name in kept do
+        was[name] = self[name]
+    end
+    self:Load(value)
+    local after, stays = self:Saved(), same(was.Value, self.Value)
+    for _, name in kept do
+        self[name] = was[name]
+    end
+    return not same(before, after), after, stays
+end
+
 function Item:Set(value)
     if self.Hub.Closed then
         return false
+    end
+    if not clean[self.Kind] then
+        Level.Fail(('Emberpine: "%s" has no value to set'):format(tostring(self.Text)))
+    end
+    if self.Rest and not self.Hub.Pausing and type(value) == "boolean" then
+        self.Rest = nil
+        if self.Options.Save ~= false and self.Hub.Started then
+            self.Hub.Config:Touch()
+        end
+        self:Refresh()
     end
     local wanted = self.Wanted
     if not self:Assign(value) then
@@ -333,7 +374,14 @@ function Item:Set(value)
 end
 
 function Item:Reset()
-    return self:Set(self.Default)
+    if not clean[self.Kind] then
+        return false
+    end
+    local changed = self:Set(self.Default)
+    if not changed and (self.Kind == "pick" or self.Kind == "choice") and not self:AtDefault() then
+        return self:Set(self:Fallback())
+    end
+    return changed
 end
 
 function Item:SetAlpha(alpha)
@@ -357,6 +405,9 @@ function Item:Saved()
     end
     if self.Kind == "toggle" and self.KeyItem and self.KeyItem.Held then
         return false
+    end
+    if self.Rest then
+        return true
     end
     if self.Mode then
         return self.Value .. ":" .. self.Mode
@@ -407,6 +458,29 @@ function Item:Reload()
         return
     end
     self:SetValues(names, true)
+end
+
+function Item:Player()
+    if self.Kind ~= "pick" or not self.Options.Players then
+        Level.Fail("Emberpine: only a Dropdown with Players = true has a player")
+    end
+    local many, found, wanted = self.Options.Many, {}, self.Wanted
+    for _, player in wanted ~= nil and Env.Players:GetPlayers() or {} do
+        local name = Util.Person(player)
+        if name == wanted or type(wanted) == "table" and table.find(wanted, name) then
+            self:Reload()
+            break
+        end
+    end
+    for _, player in Env.Players:GetPlayers() do
+        local name = Util.Person(player)
+        if not many and self.Value == name then
+            return player
+        elseif many and table.find(self.Value, name) then
+            table.insert(found, player)
+        end
+    end
+    return many and found or nil
 end
 
 function Item:SetValues(values, stay)
@@ -481,7 +555,7 @@ function Item:Word(plain, ...)
     if not format then
         return plain
     end
-    local ok, text = pcall(format, ...)
+    local ok, text = Level.Call(format, ...)
     if ok then
         return tostring(text)
     end
@@ -497,7 +571,7 @@ function Item:SetText(text)
     if self.Text ~= text then
         self.Text = text
         self:Refresh()
-        if self.Kind == "toggle" and self.Value == true then
+        if self.Kind == "toggle" then
             self.Hub:Signal("marks")
         end
     end
@@ -516,6 +590,7 @@ function Item:Show(shown)
     if self.Shown ~= shown then
         self.Shown = shown
         self:Redraw()
+        self.Hub:Signal("marks")
     end
 end
 
@@ -526,6 +601,9 @@ end
 function Item:Lock(reason)
     self.Locked = reason and tostring(reason) or nil
     self:Refresh()
+    if self.Kind == "toggle" then
+        self.Hub:Signal("marks")
+    end
 end
 
 function Item:Mark(state, text)
@@ -565,6 +643,20 @@ function Item:Finish(text, bad)
     end
 end
 
+function Item:Press()
+    local pressed, hub = self.Options.Pressed, self.Hub
+    if not pressed or self.Locked or hub.Closed then
+        return
+    end
+    task.spawn(function()
+        local ok, problem = Level.Trace(pressed, Guard.Wrap(self))
+        if not ok then
+            hub:Log(self.Text .. ": " .. problem)
+            hub:Say(self.Text, "That did not work. See the log.", "bad")
+        end
+    end)
+end
+
 function Item:Drive()
     local on = self.Value == true
     if on == (self.Since ~= nil) then
@@ -601,7 +693,7 @@ function Item:Fire()
         if self.Turn ~= turn or self.Hub.Closed ~= closed then
             return
         end
-        self.Hub:Call(self.Text, listener, self:Get(), self)
+        self.Hub:Call(self.Text, listener, self:Get(), Guard.Wrap(self))
     end
 end
 

@@ -1,4 +1,5 @@
 local Env = use("env")
+local Safe = use("safe")
 
 local Screen = { Size = Vector2.new(1280, 720), Ready = false, Phone = false, Listeners = {} }
 
@@ -8,12 +9,12 @@ local users = 0
 
 local function measure()
     local camera = workspace.CurrentCamera
-    local size = camera and camera.ViewportSize
+    local size = camera and Safe.Read(camera, "ViewportSize", Screen.Size)
     if not size or size.X < least.X or size.Y < least.Y then
         return
     end
     local phone = size.Y < 480 or size.X < 620
-    local touch = Env.Input.TouchEnabled and not Env.Input.MouseEnabled
+    local touch = Safe.Read(Env.Input, "TouchEnabled", false) and not Safe.Read(Env.Input, "MouseEnabled", true)
     if Screen.Ready and size == Screen.Size and phone == Screen.Phone and touch == Screen.Touch then
         return
     end
@@ -61,7 +62,7 @@ function Screen.Start(scope)
         end
         local camera = workspace.CurrentCamera
         if camera then
-            link = scope:Connect(camera:GetPropertyChangedSignal("ViewportSize"), request)
+            link = Safe.Changed(scope, camera, "ViewportSize", request)
         end
         request()
     end

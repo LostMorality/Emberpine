@@ -9,6 +9,8 @@ local Icons = use("icons")
 local Popup = use("popup")
 local Lamp = use("lamp")
 local Util = use("util")
+local Safe = use("safe")
+local Menus = use("menus")
 
 local Window = {}
 Window.__index = Window
@@ -90,6 +92,7 @@ function Window:Update()
     if self.Frame then
         self.Frame.Visible = hub.Open
         if not hub.Open then
+            self.Slip = nil
             Popup.Close(hub)
             hub.Tip.Hide()
         end
@@ -218,13 +221,13 @@ function Window:Draw()
         Size = UDim2.fromOffset(14, 2),
     }, hide)
     hub.Tip.Bind(scope, hide, function()
-        return Screen.Touch and "Hide the menu." or "Hide the menu. " .. hub.Look.Key .. " opens it again."
+        return Screen.Touch and "Hide the menu." or "Hide the menu. " .. Util.Pad(hub.Look.Key) .. " opens it again."
     end)
     scope:Connect(hide.MouseEnter, function()
-        hide.BackgroundTransparency = 0
+        Safe.Put(hide, "BackgroundTransparency", 0)
     end)
     scope:Connect(hide.MouseLeave, function()
-        hide.BackgroundTransparency = 1
+        Safe.Put(hide, "BackgroundTransparency", 1)
     end)
     scope:Connect(hide.Activated, function()
         hub:Toggle(false)
@@ -376,6 +379,10 @@ function Window:Fit()
         width, height = math.floor(math.max(width, least.X)), math.floor(math.max(height, least.Y))
         local x = tonumber(place.X) or (area.X - width * factor) / 2
         local y = tonumber(place.Y) or (area.Y - height * factor) / 2
+        if not place.X and hub.Open then
+            self.Slip = self.Slip or Menus.Slip(hub, x, y, width * factor, height * factor)
+            x, y = x + self.Slip, y + self.Slip
+        end
         x, y = Surface.Clamp(hub, x, y, width * factor, height * factor)
         frame.Position, frame.Size = UDim2.fromOffset(math.round(x), math.round(y)), UDim2.fromOffset(width, height)
     end
@@ -404,8 +411,10 @@ function Window:Arrange()
     self.Body.Position, self.Body.Size = UDim2.fromOffset(rail + 1, 52), UDim2.new(1, -rail - 1, 1, -52 - foot)
     self.Base.Visible = foot > 0
     self.Base.Size = UDim2.new(1, 0, 0, foot)
-    self.Lead.Visible = not small
-    local start = small and 12 or rail + 12
+    self.Lead.Visible = not small or self.Hub.Paused
+    self.Lead.Size = UDim2.new(0, small and 56 or 140, 1, 0)
+    self:Status()
+    local start = small and (self.Hub.Paused and 80 or 12) or rail + 12
     self.Strip.Position, self.Strip.Size = UDim2.fromOffset(start, 1), UDim2.new(1, -start - 26, 1, -1)
     local single = width - rail < 470
     if self.Single ~= single then
@@ -426,7 +435,7 @@ function Window:Columns(pair)
         return
     end
     local size = self.Single and UDim2.fromScale(1, 0) or UDim2.new(0.5, -6, 0, 0)
-    pair.Layout.FillDirection = self.Single and Enum.FillDirection.Vertical or Enum.FillDirection.Horizontal
+    Safe.Put(pair.Layout, "FillDirection", self.Single and Enum.FillDirection.Vertical or Enum.FillDirection.Horizontal)
     pair.Left.Size, pair.Right.Size = size, size
 end
 
@@ -504,8 +513,8 @@ end
 function Window:Pick()
     for tab, entry in self.Buttons or {} do
         local on = tab == self.Tab and self.Query == ""
-        entry.Button.BackgroundTransparency = on and 0 or 1
-        entry.Label.FontFace = on and Scope.Bold or Scope.Regular
+        Safe.Put(entry.Button, "BackgroundTransparency", on and 0 or 1)
+        Scope.Face(entry.Label, on)
         self.RailScope:Repaint(entry.LabelPaint, "TextColor3", on and "text" or "dim")
         if entry.IconPaint then
             self.RailScope:Repaint(entry.IconPaint, "ImageColor3", on and "text" or "dim")
@@ -739,13 +748,13 @@ function Window:Card(view, section, parent, order)
             make()
         end
         body.Visible = not section.Closed or not section.Title
-        pad.PaddingTop = UDim.new(0, (section.Title or section.Side == "top") and 0 or 7)
+        Safe.Put(pad, "PaddingTop", UDim.new(0, (section.Title or section.Side == "top") and 0 or 7))
         if head then
             head.Visible = section.Title ~= nil
             head.Text = section.Title or ""
         end
         if arrow then
-            arrow.Rotation = section.Closed and -90 or 0
+            Safe.Put(arrow, "Rotation", section.Closed and -90 or 0)
         end
     end
     hub:Listen("titles", scope, titles)
@@ -787,6 +796,43 @@ function Window:Grow()
     end
 end
 
+local function score(item, text)
+    local options, place = item.Options, item.Place
+    local tab = place.Tab
+    local name = item.Text:lower()
+    local parts = { name, item.Tip or "", place.Title or "", tab.Name, tab.Parent and tab.Parent.Name or "" }
+    local extra = (Util.Body(options.Words) or ""):lower()
+    table.insert(parts, extra)
+    for index, part in parts do
+        part = tostring(part):lower()
+        parts[index] = part .. "\n" .. part:gsub("%s", "")
+    end
+    local rest, squeezed = table.concat(parts, "\n"), name:gsub("%s", "")
+    local named, worded = true, true
+    for word in text:gmatch("%S+") do
+        if not name:find(word, 1, true) and not squeezed:find(word, 1, true) then
+            named = false
+            worded = worded and extra:find(word, 1, true) ~= nil
+            local found = rest:find(word, 1, true) ~= nil
+            for index = 1, found and 0 or math.min(#(item.Values or {}), 200) do
+                local value = item.Values[index]:lower()
+                if value:find(word, 1, true) or value:gsub("%s", ""):find(word, 1, true) then
+                    found = true
+                    break
+                end
+            end
+            if not found then
+                return nil
+            end
+        end
+    end
+    if not named then
+        return worded and 4 or 5
+    end
+    local whole = text:gsub("%s", "")
+    return squeezed == whole and 1 or squeezed:sub(1, #whole) == whole and 2 or 3
+end
+
 function Window:Search(text, again)
     text = text:lower():gsub("^%s+", ""):gsub("%s+$", "")
     if text == self.Query and not again then
@@ -804,39 +850,60 @@ function Window:Search(text, again)
     local view = self:Page()
     self.Results = view
     local pair = self:Pair(view)
-    local groups, order, found = {}, {}, 0
-    for _, item in self.Hub.Order do
+    local groups, order, hits, names = {}, {}, {}, {}
+    for index, item in self.Hub.Order do
         local place = item.Place
         if
             place
             and not hidden(place.Tab)
             and item.Kind ~= "custom"
             and item.Text ~= ""
-            and found < 40
             and item:Visible()
-            and not (item.Kind == "key" and item.Options.Toggles)
+            and not (item.Kind == "key" and (item.Options.Toggles or item.Own))
         then
-            local words = (item.Text .. " " .. (item.Tip or "") .. " " .. (place.Title or "")):lower()
-            if words:find(text, 1, true) then
-                found += 1
-                if not groups[place] then
-                    groups[place] = { Hub = self.Hub, Title = place.Title or item.Text, Items = {}, Folds = false, From = place.Tab.Name }
-                    table.insert(order, groups[place])
-                end
-                table.insert(groups[place].Items, item)
+            local rank = score(item, text)
+            if rank then
+                table.insert(hits, { Item = item, Rank = rank, Index = index })
+            else
+                table.insert(names, { Item = item, Index = index })
             end
         end
+    end
+    local close = #hits == 0
+    if close then
+        for _, entry in names do
+            entry.Rank = Util.Apart(text, entry.Item.Text)
+            if entry.Rank then
+                table.insert(hits, entry)
+            end
+        end
+    end
+    table.sort(hits, function(a, b)
+        if a.Rank ~= b.Rank then
+            return a.Rank < b.Rank
+        end
+        return a.Index < b.Index
+    end)
+    for at = 1, math.min(#hits, close and 5 or 40) do
+        local item = hits[at].Item
+        local place = item.Place
+        if not groups[place] then
+            groups[place] = { Hub = self.Hub, Title = place.Title or item.Text, Items = {}, Folds = false, From = place.Tab.Name }
+            table.insert(order, groups[place])
+        end
+        table.insert(groups[place].Items, item)
     end
     for index, group in order do
         group.Title = ("%s, in %s"):format(group.Title, group.From)
         self:Card(view, group, index % 2 == 1 and pair.Left or pair.Right, index).Fill()
     end
-    if found == 0 then
+    if close then
+        local near = #hits > 0
         view.Scope:Make("TextLabel", {
-            LayoutOrder = 2,
+            LayoutOrder = near and 0 or 2,
             Paint = { TextColor3 = "dim" },
-            Size = UDim2.new(1, 0, 0, 90),
-            Text = "No setting matches that. Try a shorter word.",
+            Size = UDim2.new(1, 0, 0, near and 40 or 90),
+            Text = near and "Nothing has that name. These are close:" or "No setting matches that. Try a shorter word.",
             TextWrapped = true,
             TextXAlignment = middle,
         }, view.Frame)
@@ -868,8 +935,12 @@ function Window:Jump(item)
                 return
             end
             local gap = row.Frame.AbsolutePosition.Y - view.Frame.AbsolutePosition.Y
-            view.Frame.CanvasPosition = Vector2.new(0, math.max(0, view.Frame.CanvasPosition.Y + gap - 60))
-            row.Frame.BackgroundTransparency = 0
+            Safe.Put(
+                view.Frame,
+                "CanvasPosition",
+                Vector2.new(0, math.max(0, Safe.Read(view.Frame, "CanvasPosition", Vector2.zero).Y + gap - 60))
+            )
+            Safe.Put(row.Frame, "BackgroundTransparency", 0)
             task.wait(0.35)
             if not row.Dead then
                 row:Tween(row.Frame, 0.5, { BackgroundTransparency = 1 })
@@ -883,10 +954,9 @@ function Window:Foot()
         return
     end
     local hub = self.Hub
-    local active, seen, stuck = hub:Active(), {}, 0
+    local active, seen = hub:Active(), {}
     for index, item in active do
         seen[item] = true
-        stuck += item.State == "problem" and 1 or 0
         local job = self.Jobs[item]
         if not job then
             local scope = Scope.new(self.Scope)
@@ -914,7 +984,7 @@ function Window:Foot()
             end)
             self.Jobs[item] = job
         end
-        job.Button.LayoutOrder = item.State == "problem" and index - 1000 or index
+        Safe.Put(job.Button, "LayoutOrder", item.State == "problem" and index - 1000 or index)
         job.Lamp(item.State)
     end
     for item, job in table.clone(self.Jobs) do
@@ -923,12 +993,27 @@ function Window:Foot()
             self.Jobs[item] = nil
         end
     end
+    if self.Halted ~= hub.Paused then
+        self.Halted = hub.Paused
+        self:Arrange()
+    end
+    self:Status()
+    self:Clock()
+end
+
+function Window:Status()
+    local active, stuck = self.Hub:Active(), 0
+    for _, item in active do
+        stuck += item.State == "problem" and 1 or 0
+    end
     local text = #active == 0 and "Nothing running" or #active .. " running"
+    if self.Hub.Paused then
+        text = (#active == 0 or self.Small) and "Paused" or "Paused, " .. text
+    end
     if stuck > 0 then
         text ..= (', <b><font color="%s">%d %s you</font></b>'):format(use("theme").Hex("bad"), stuck, stuck == 1 and "needs" or "need")
     end
     self.Lead.Text = text
-    self:Clock()
 end
 
 function Window:Clock()

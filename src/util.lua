@@ -1,3 +1,5 @@
+local Level = use("level")
+
 local Util = {}
 
 function Util.Escape(text)
@@ -60,7 +62,7 @@ function Util.FileName(text)
 end
 
 function Util.Names(source)
-    local ok, found = pcall(source)
+    local ok, found = Level.Call(source)
     if not ok then
         return nil, found
     end
@@ -72,6 +74,10 @@ function Util.Names(source)
         table.insert(list, tostring(value))
     end
     return list
+end
+
+function Util.Person(player)
+    return player.DisplayName == player.Name and player.Name or player.DisplayName .. " @" .. player.Name
 end
 
 function Util.Body(value)
@@ -173,27 +179,56 @@ function Util.Markdown(source)
     return table.concat(lines, "\n")
 end
 
+local function distance(word, other)
+    local above, row = nil, {}
+    for column = 0, #other do
+        row[column] = column
+    end
+    for line = 1, #word do
+        local letter, now = word:byte(line), { [0] = line }
+        for column = 1, #other do
+            local match = other:byte(column)
+            local least = math.min(row[column] + 1, now[column - 1] + 1, row[column - 1] + (letter == match and 0 or 1))
+            if above and column > 1 and letter == other:byte(column - 1) and word:byte(line - 1) == match then
+                least = math.min(least, above[column - 2] + 1)
+            end
+            now[column] = least
+        end
+        above, row = row, now
+    end
+    return row[#other]
+end
+
+function Util.Apart(typed, name)
+    typed, name = typed:lower():sub(1, 40), name:lower()
+    local short = typed:gsub("%s", "")
+    local least = distance(short, (name:gsub("%s", "")))
+    for part in name:gmatch("%S+") do
+        least = math.min(least, distance(short, part) + 0.5)
+    end
+    return least <= (#short < 4 and 1.5 or math.max(2.5, #short // 3)) and least or nil
+end
+
+function Util.Pad(value)
+    local name = value:match("^Button(%w+)$") or value:match("^DPad(%w+)$")
+    return name and "Pad " .. name or value
+end
+
+function Util.PadKey(input)
+    local kind, key = input.UserInputType, input.KeyCode
+    if not kind or not kind.Name:find("^Gamepad%d$") or not key then
+        return nil
+    end
+    return Util.Pad(key.Name) ~= key.Name and key.Name or nil
+end
+
 function Util.Closest(word, choices)
     local best, score
     word = tostring(word):lower()
     for _, choice in choices do
-        local other = tostring(choice):lower()
-        local row = {}
-        for column = 0, #other do
-            row[column] = column
-        end
-        for i = 1, #word do
-            local corner = row[0]
-            row[0] = i
-            for column = 1, #other do
-                local above = row[column]
-                local cost = word:byte(i) == other:byte(column) and 0 or 1
-                row[column] = math.min(above + 1, row[column - 1] + 1, corner + cost)
-                corner = above
-            end
-        end
-        if not score or row[#other] < score then
-            best, score = choice, row[#other]
+        local apart = distance(word, tostring(choice):lower())
+        if not score or apart < score then
+            best, score = choice, apart
         end
     end
     if score and score <= math.max(2, #word // 3) then

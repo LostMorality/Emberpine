@@ -5,6 +5,7 @@ local Screen = use("screen")
 local Util = use("util")
 local Icons = use("icons")
 local Surface = use("surface")
+local Safe = use("safe")
 
 local build = {}
 
@@ -91,7 +92,9 @@ function build.code(scope, item, parent, order, hub)
         TextWrapped = true,
         TextXAlignment = Enum.TextXAlignment.Left,
     }, frame)
-    button.FontFace = Font.new("rbxasset://fonts/families/RobotoMono.json")
+    pcall(function()
+        button.FontFace = Font.new("rbxasset://fonts/families/RobotoMono.json")
+    end)
     scope:Connect(button.Activated, function()
         hub:Say(Env.Copy(Util.Body(item.Options.Body) or item.Text) and "Copied" or "This executor cannot copy", nil, "good", 2)
     end)
@@ -217,7 +220,7 @@ function build.graph(scope, item, parent, order, hub)
                 local gap = b - a
                 line.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
                 line.Size = UDim2.fromOffset(gap.Magnitude + 1, 2)
-                line.Rotation = math.deg(math.atan2(gap.Y, gap.X))
+                Safe.Put(line, "Rotation", math.deg(math.atan2(gap.Y, gap.X)))
                 line.Visible = true
             elseif line then
                 line.Visible = false
@@ -241,7 +244,7 @@ function build.stats(scope, item, parent, order)
         SortOrder = Enum.SortOrder.LayoutOrder,
     }, frame)
     Screen.Watch(scope, function()
-        grid.CellSize = cell()
+        Safe.Put(grid, "CellSize", cell())
     end)
     local cells = {}
     for index, name in names do
@@ -293,7 +296,7 @@ function build.table(scope, item, parent, order)
     local head = line(2, 26)
     for column, name in columns do
         head.Cells[column].Text = name
-        head.Cells[column].TextSize = 16
+        Safe.Put(head.Cells[column], "TextSize", 16)
         scope:Repaint(head.Paints[column], "TextColor3", "dim")
     end
     scope:Make("Frame", { LayoutOrder = 3, Paint = { BackgroundColor3 = "line" }, Size = UDim2.new(1, 0, 0, 1) }, frame)
@@ -333,7 +336,7 @@ function build.table(scope, item, parent, order)
                         text = item.Options.Empty or "No data"
                     end
                     cell.Text = text == nil and "" or tostring(text)
-                    cell.FontFace = best and Scope.Bold or Scope.Regular
+                    Scope.Face(cell, best)
                     scope:Repaint(drawn.Paints[column], "TextColor3", best and "lamp" or (bare or short and column > 1) and "dim" or "text")
                     if column == count and count > 2 then
                         cell.Size = short and UDim2.fromScale(1 - first, 1) or UDim2.fromScale(rest, 1)
@@ -407,7 +410,7 @@ function build.image(scope, item, parent, order)
         frame.Visible = item:Visible()
         local name = item.Options.Image
         local image = Icons.Find(name)
-        picture.Image = image or ""
+        Safe.Put(picture, "Image", image or "")
         if not image and name ~= nil and name ~= "" and name ~= warned then
             warned = name
             local near = Icons.Near(tostring(name))
@@ -425,7 +428,7 @@ function build.viewport(scope, item, parent, order, hub)
         Size = UDim2.new(1, 0, 0, item.Options.Height or 150),
     }, frame)
     local camera = scope:Make("Camera", { FieldOfView = 40 }, view)
-    view.CurrentCamera = camera
+    Safe.Put(view, "CurrentCamera", camera)
     local shown, copy, middle, away
     local angle = 0.6
     local function aim()
@@ -471,7 +474,7 @@ function build.viewport(scope, item, parent, order, hub)
         copy.Parent = view
         aim()
     end)
-    if item.Options.Spin then
+    if item.Options.Spin and Env.Run then
         scope:Connect(Env.Run.Heartbeat, function(step)
             if copy and Surface.Shown(hub, frame) then
                 angle += step * 0.6
@@ -551,9 +554,9 @@ function build.players(scope, item, parent, order, hub)
         list.Size = UDim2.new(1, 0, 0, math.min(count, 6) * line)
     end
     local function fade(row)
-        row.Label.TextTransparency = item.Locked and 0.5 or 0
+        Safe.Put(row.Label, "TextTransparency", item.Locked and 0.5 or 0)
         for _, button in row.Buttons do
-            button.TextTransparency = item.Locked and 0.5 or 0
+            Safe.Put(button, "TextTransparency", item.Locked and 0.5 or 0)
         end
     end
     local function drop(player)

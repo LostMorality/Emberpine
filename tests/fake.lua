@@ -1,8 +1,32 @@
-local Api, Enums = ...
+local Api, Enums, Used = ...
+Used = Used or {}
 
 local Fake = { Deferred = false, Now = 1000, Errors = {}, Warnings = {}, Files = {}, Folders = {}, Clipboard = nil, Live = 0, Links = 0 }
 local env = setmetatable({}, { __index = getfenv() })
 Fake.Env = env
+Fake.Gone = {}
+Fake.Used, Fake.Api = Used, Api
+
+local function library(level)
+    level += 1
+    while debug.info(level, "s") == "[C]" do
+        level += 1
+    end
+    return (debug.info(level, "s") or ""):find("Emberpine", 1, true) ~= nil
+end
+
+local function use(name, level)
+    if not Used[name] and library((level or 2) + 1) then
+        Used[name] = true
+    end
+end
+
+local function wrong(text)
+    if library(3) then
+        table.insert(Fake.Errors, text .. "\n" .. debug.traceback())
+    end
+    error(text, 3)
+end
 
 local function kind(name)
     return {
@@ -181,6 +205,7 @@ env.Enum = setmetatable({}, {
                 if not set[item] then
                     error(item .. " is not a valid member of Enum." .. name, 2)
                 end
+                use("Enum." .. name .. "." .. item)
                 return set[item]
             end,
         })
@@ -205,8 +230,23 @@ local function run(thread, ...)
         table.insert(Fake.Errors, tostring(problem) .. "\n" .. debug.traceback(thread))
     end
 end
+local levels = setmetatable({}, { __mode = "k" })
+function Fake.Identity()
+    Fake.Levels = levels
+    env.getthreadidentity = function()
+        return levels[coroutine.running()] or 8
+    end
+    env.setthreadidentity = function(level)
+        levels[coroutine.running()] = level
+    end
+end
 local function threaded(value)
-    return type(value) == "thread" and value or coroutine.create(value)
+    if type(value) == "thread" then
+        return value
+    end
+    local thread = coroutine.create(value)
+    levels[thread] = levels[coroutine.running()]
+    return thread
 end
 local dead = setmetatable({}, { __mode = "k" })
 local function alive(thread, ...)
@@ -319,6 +359,7 @@ signal.__index = {
         local made = setmetatable({ Connected = true, Signal = self.List, Handler = handler }, link)
         serial += 1
         made.Id = serial
+        made.Thread = coroutine.running()
         self.List[made] = true
         Fake.Links += 1
         return made
@@ -333,9 +374,12 @@ signal.__index = {
                         made.Handler(...)
                     end
                 end)
+                levels[thread] = levels[made.Thread]
                 push(Fake.Now, thread, table.unpack(given, 1, given.n))
             elseif made.Connected then
-                env.task.spawn(made.Handler, ...)
+                local thread = coroutine.create(made.Handler)
+                levels[thread] = levels[made.Thread]
+                env.task.spawn(thread, ...)
             end
         end
     end,
@@ -396,8 +440,33 @@ local function measure(object)
         inner
 end
 
+local function guarded(self)
+    if (levels[coroutine.running()] or 8) < 3 then
+        local step = self
+        while step and state[step] do
+            if step == Fake.Holder then
+                local text = "The current thread cannot access '" .. tostring(state[self].Props.Name) .. "' (lacking capability Plugin)"
+                if library(3) then
+                    table.insert(Fake.Errors, text .. "\n" .. debug.traceback())
+                end
+                error(text, 3)
+            end
+            step = state[step].Parent
+        end
+    end
+end
+
 instance.__index = function(self, key)
+    if Fake.Levels then
+        guarded(self)
+    end
     local data = state[self]
+    if methods[key] or data.Class ~= "DataModel" and Api[data.Class].members[key] or key:match("^Absolute") then
+        use(data.Class .. "." .. key)
+    end
+    if Fake.Gone[key] then
+        error(key .. " is not a valid member of " .. data.Class, 2)
+    end
     if methods[key] then
         return methods[key]
     end
@@ -430,7 +499,7 @@ instance.__index = function(self, key)
                 return child
             end
         end
-        error(key .. " is not a valid member of " .. data.Class, 2)
+        wrong(key .. " is not a valid member of " .. data.Class)
     end
     if member:sub(1, 1) == "E" then
         data.Signals[key] = data.Signals[key] or newSignal()
@@ -462,6 +531,12 @@ local native = {
     ColorSequence = "ColorSequence",
 }
 instance.__newindex = function(self, key, value)
+    if Fake.Levels then
+        guarded(self)
+        if key == "Parent" and value and state[value] then
+            guarded(value)
+        end
+    end
     local data = state[self]
     if data.Gone then
         if key == "Parent" and value ~= nil then
@@ -488,19 +563,26 @@ instance.__newindex = function(self, key, value)
         end
         return
     end
-    local member = Api[data.Class].members[key]
-    if not member or member:sub(1, 1) ~= "P" then
+    use(data.Class .. "." .. key .. "=")
+    if Fake.Gone[key] then
         error(key .. " is not a valid member of " .. data.Class, 2)
     end
-    if member:sub(2, 2) == "r" then
-        error(key .. " is read only on " .. data.Class, 2)
+    local member = Api[data.Class].members[key]
+    if not member or member:sub(1, 1) ~= "P" then
+        wrong(key .. " is not a valid member of " .. data.Class)
     end
-    local wants = member:sub(4)
+    if member:sub(2, 2) == "r" then
+        wrong(key .. " is read only on " .. data.Class)
+    end
+    local wants = key == "Font" and "Enum" or member:sub(4)
+    if key == "Font" and (env.typeof(value) ~= "EnumItem" or value.EnumType ~= "Font") then
+        wrong(data.Class .. ".Font wants Enum.Font, got " .. tostring(value))
+    end
     local got = env.typeof(value)
     if native[wants] and got ~= native[wants] and not (wants == "string" and got == "number") then
-        error(("%s.%s wants %s, got %s"):format(data.Class, key, wants, got), 2)
-    elseif Enums[wants] and (got ~= "EnumItem" or value.EnumType ~= wants) then
-        error(("%s.%s wants Enum.%s, got %s"):format(data.Class, key, wants, tostring(value)), 2)
+        wrong(("%s.%s wants %s, got %s"):format(data.Class, key, wants, got))
+    elseif wants ~= "Font" and Enums[wants] and (got ~= "EnumItem" or value.EnumType ~= wants) then
+        wrong(("%s.%s wants Enum.%s, got %s"):format(data.Class, key, wants, tostring(value)))
     end
     if native[wants] == "number" then
         assert(value == value and math.abs(value) < math.huge, "bad number for " .. key)
@@ -562,6 +644,8 @@ function methods:IsDescendantOf(other)
 end
 function methods:GetPropertyChangedSignal(key)
     local data = state[self]
+    use(data.Class .. "." .. key)
+    assert(not Fake.Gone[key], key .. " is not a property of " .. data.Class)
     assert(key:match("^Absolute") or Api[data.Class].members[key], key .. " is not a property of " .. data.Class)
     data.Changed[key] = data.Changed[key] or newSignal()
     return data.Changed[key]
@@ -609,7 +693,12 @@ end
 
 env.Instance = {
     new = function(class)
-        assert(Api[class], "fake has no class " .. class)
+        use("class " .. tostring(class))
+        if Fake.Gone[class] then
+            error("Unable to create an Instance of type " .. class, 2)
+        elseif not Api[class] then
+            wrong("fake has no class " .. tostring(class))
+        end
         local made = setmetatable({}, instance)
         state[made] = { Class = class, Props = { Name = class }, Children = {}, Signals = {}, Changed = {} }
         Fake.Live += 1
@@ -806,7 +895,7 @@ local services = {
             self.Went = server
         end,
     },
-    GuiService = {},
+    GuiService = { ReducedMotionEnabled = false, PreferredTextSize = env.Enum.PreferredTextSize.Medium },
     TextChatService = {
         ChatInputBarConfiguration = { IsFocused = false },
         FindFirstChildOfClass = function(self, name)
@@ -845,8 +934,53 @@ env.game = env.Instance.new("DataModel")
 state[env.game].Props.PlaceId, state[env.game].Props.JobId = 1234, "server-1"
 Fake.Holder = env.Instance.new("Folder")
 Fake.Holder.Parent = env.game
+local open = {}
+Fake.Watched, Fake.Asked = {}, {}
+function Fake.Prefer(name, value)
+    services.GuiService[name] = value
+    if Fake.Watched["GuiService." .. name] then
+        Fake.Watched["GuiService." .. name]:Fire()
+    end
+end
 methods.GetService = function(_, name)
-    return assert(services[name], "service " .. name)
+    use("service " .. name)
+    if library(2) then
+        Fake.Asked[name] = (Fake.Asked[name] or 0) + 1
+    end
+    local found = services[name]
+    if Fake.Gone[name] or not found then
+        error("'" .. name .. "' is not a valid Service name", 2)
+    end
+    if state[found] then
+        return found
+    end
+    if not open[found] then
+        local meta = { __newindex = found }
+        meta.__index = function(_, key)
+            if key == "ClassName" then
+                return name
+            elseif key == "GetPropertyChangedSignal" then
+                return function(_, property)
+                    use(name .. "." .. property)
+                    assert(found[property] ~= nil and not Fake.Gone[property], property .. " is not a property of " .. name)
+                    Fake.Watched[name .. "." .. property] = Fake.Watched[name .. "." .. property] or newSignal()
+                    return Fake.Watched[name .. "." .. property]
+                end
+            end
+            use(name .. "." .. key)
+            if Fake.Gone[key] then
+                error(key .. " is not a valid member of " .. name, 2)
+            end
+            return found[key]
+        end
+        open[found] = setmetatable({}, meta)
+    end
+    return open[found]
+end
+env._G = {}
+services.CoreGui = Fake.Holder
+services.Players.LocalPlayer.WaitForChild = function(_, name)
+    return assert(name == "PlayerGui" and Fake.Holder, name)
 end
 env.gethui = function()
     return Fake.Holder
@@ -866,7 +1000,8 @@ env.writefile = function(path, text)
         Fake.Files[path] = text:sub(1, Fake.Cut)
         error("disk is gone")
     end
-    assert(Fake.Folders[path:match("^(.*)/")], "no folder for " .. path)
+    local folder = path:match("^(.*)/")
+    assert(not folder or Fake.Folders[folder], "no folder for " .. path)
     Fake.Writes = (Fake.Writes or 0) + 1
     Fake.Files[path] = text
 end
@@ -949,14 +1084,11 @@ function Fake.Hold(object, x, y, touch)
                 change.Position = env.Vector3.new(toX, toY)
                 input.InputChanged:Fire(change, true)
             else
-                input.InputChanged:Fire(
-                    {
-                        UserInputState = env.Enum.UserInputState.Change,
-                        UserInputType = env.Enum.UserInputType.MouseMovement,
-                        Position = env.Vector3.new(toX, toY),
-                    },
-                    true
-                )
+                input.InputChanged:Fire({
+                    UserInputState = env.Enum.UserInputState.Change,
+                    UserInputType = env.Enum.UserInputType.MouseMovement,
+                    Position = env.Vector3.new(toX, toY),
+                }, true)
             end
         end,
         Up = function()

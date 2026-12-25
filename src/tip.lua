@@ -1,6 +1,7 @@
 local Env = use("env")
 local Scope = use("scope")
 local Surface = use("surface")
+local Safe = use("safe")
 
 local Tip = {}
 
@@ -36,8 +37,8 @@ function Tip.Attach(hub)
             TextWrapped = true,
             ZIndex = 90,
         })
-        local limit = Instance.new("UISizeConstraint")
-        limit.MaxSize = Vector2.new(280, math.huge)
+        local limit = Safe.New("UISizeConstraint")
+        Safe.Put(limit, "MaxSize", Vector2.new(280, math.huge))
         limit.Parent = label
         Surface.Scale(hub, scope, label)
         label.Visible = false
@@ -83,7 +84,7 @@ function Tip.Attach(hub)
             end)
         end
         scope:Connect(object.MouseEnter, function()
-            if Env.Input.MouseEnabled then
+            if Safe.Read(Env.Input, "MouseEnabled", true) then
                 begin(0.35)
             end
         end)

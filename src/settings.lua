@@ -1,6 +1,7 @@
 local Env = use("env")
 local Theme = use("theme")
 local Util = use("util")
+local Report = use("report")
 
 local Settings = {}
 
@@ -12,6 +13,26 @@ local function said(hub)
             hub:Say("That did not work", problem, "bad")
         end
     end
+end
+
+local function summary(count, on)
+    local text = count == 1 and "1 setting changes." or count .. " settings change."
+    if #on == 0 then
+        return text
+    end
+    local risky, safe = {}, {}
+    for _, item in on do
+        table.insert(item.Options.Risk and risky or safe, item.Text .. (item.Options.Risk and " (Risky)" or ""))
+    end
+    local names = table.move(safe, 1, #safe, #risky + 1, table.clone(risky))
+    local shown = table.concat(names, ", ", 1, math.min(5, #names))
+    if #names > 5 then
+        shown ..= (" and %d more"):format(#names - 5)
+        if #risky > 5 then
+            shown ..= (" (%d of them risky)"):format(#risky - 5)
+        end
+    end
+    return text .. "\nTurns on: " .. shown
 end
 
 local function saving(hub, tab)
@@ -37,9 +58,30 @@ local function saving(hub, tab)
     )
     local remove = configs:Button("Hold to Delete", { Confirm = true, Tip = "Deletes this config for good." })
 
-    local busy = false
+    local busy, back = false, nil
     local say = said(hub)
-    local function sync()
+    local sync
+    local function loaded(kept, text, made)
+        if hub.Closed then
+            return
+        end
+        if back then
+            back:Close()
+        end
+        back = hub:Say(text, {
+            Always = true,
+            Button = "Undo",
+            Kind = "good",
+            Pressed = function()
+                local ok, problem = config:Return(kept)
+                if ok and made and made ~= kept.Current then
+                    ok, problem = config:Delete(made)
+                end
+                say(ok, problem, "Undone")
+            end,
+        })
+    end
+    function sync()
         busy = true
         local names = config:List()
         if config.Current and not table.find(names, config.Current) then
@@ -59,8 +101,13 @@ local function saving(hub, tab)
     end
     list:On(function(value)
         if not busy and value ~= "" and value ~= config.Current then
+            local kept = config:Keep()
             local ok, problem = config:Load(value)
-            say(ok, problem, "Loaded " .. value)
+            if ok then
+                loaded(kept, "Loaded " .. value)
+            else
+                say(ok, problem)
+            end
             sync()
         end
     end)
@@ -80,9 +127,14 @@ local function saving(hub, tab)
             say(false, "Pick a config first")
             return
         end
+        local kept = config:Keep()
         config.Dirty = false
         local ok, problem = config:Load(current)
-        say(ok, problem, "Loaded " .. current)
+        if ok then
+            loaded(kept, "Loaded " .. current)
+        else
+            say(ok, problem)
+        end
     end
     start:On(function(on)
         if busy then
@@ -130,11 +182,40 @@ local function saving(hub, tab)
         "Paste Code",
         { Empty = "Paste here", Id = "Emberpine.Code", Max = 100000, Save = false, Tip = "Paste a friend's code and press Enter." }
     )
+    local asking = false
     code:On(function(text)
-        if text ~= "" then
-            code:Set("")
-            local ok, problem = config:Import(text)
-            say(ok, problem, "Loaded the shared setup")
+        if text == "" then
+            return
+        end
+        code:Set("")
+        if asking then
+            return
+        end
+        local ok, map, _, keys = config:Open(text)
+        if not ok then
+            say(false, map)
+            return
+        end
+        local count, on = config:Compare(map, keys)
+        if count > 0 then
+            asking = true
+            local answer = hub:Ask({
+                No = "Cancel",
+                Text = summary(count, on),
+                Title = "Use this shared setup?",
+                Yes = "Use It",
+            })
+            asking = false
+            if answer ~= "Use It" or hub.Closed then
+                return
+            end
+        end
+        local kept = config:Keep()
+        local done, problem = config:Import(text)
+        if done then
+            loaded(kept, "Loaded the shared setup", config.Current)
+        else
+            say(done, problem)
         end
     end)
 end
@@ -175,11 +256,13 @@ local function server(hub, tab)
             end
         end)
     end
-    hub.Scope:Connect(Env.Teleport.TeleportInitFailed, function(player, _, message)
-        if player == Env.Player then
-            hub:Say("Teleport failed", tostring(message or ""), "bad")
-        end
-    end)
+    if Env.Teleport then
+        hub.Scope:Connect(Env.Teleport.TeleportInitFailed, function(player, _, message)
+            if player == Env.Player then
+                hub:Say("Teleport failed", tostring(message or ""), "bad")
+            end
+        end)
+    end
     box:Button("Copy Server", {
         Tip = "Copies a line that joins this server. Send it to a friend.",
         Pressed = function()
@@ -276,7 +359,7 @@ function Settings.Build(hub)
             Id = "Emberpine.Size",
             Save = false,
             Tip = "Makes the whole menu smaller or bigger.",
-            Values = { "S", "M", "L" },
+            Values = { "S", "M", "L", "XL" },
         })
         :On(function(value)
             hub:SetLook("Size", value)
@@ -302,6 +385,21 @@ function Settings.Build(hub)
             hub:SetLook("Key", value)
         end
     end)
+    if not hub.Old then
+        local pause = menu:Toggle("Pause Everything", {
+            Id = "Emberpine.Pause",
+            Key = look.Pause or true,
+            Save = false,
+            Tip = "Turns off what is on. Switch it back to go on.",
+        })
+        pause:On(function(on)
+            hub:Pause(on)
+        end)
+        pause.KeyItem:On(function()
+            local own = pause.KeyItem
+            hub:SetLook("Pause", own.Value ~= "None" and own:Saved() or nil)
+        end)
+    end
     menu
         :Toggle(
             "Side List",
@@ -325,19 +423,17 @@ function Settings.Build(hub)
         Half = true,
         Tip = "Puts the menu back in the middle.",
         Pressed = function()
+            hub.Window.Slip = 0
             hub:SetLook("Dock", nil)
             hub:SetLook("Place", nil)
+            hub:Signal("look")
         end,
     })
     menu:Button("Copy Log", {
         Half = true,
         Tip = "Copies recent errors, for asking for help.",
         Pressed = function()
-            said(hub)(
-                Env.Copy(table.concat(hub.Logs, "\n")),
-                "This executor cannot copy",
-                #hub.Logs == 0 and "The log is empty" or "Copied"
-            )
+            said(hub)(Env.Copy(Report.Text(hub)), "This executor cannot copy", "Copied")
         end,
     })
     menu:Button("Hold to Unload", {

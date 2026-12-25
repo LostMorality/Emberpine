@@ -1,4 +1,5 @@
 local Util = use("util")
+local Level = use("level")
 
 local Guard = {}
 
@@ -19,7 +20,7 @@ local function maker(object)
         if real[first] ~= object then
             error("Emberpine: call it with a colon, like :Text(...)", 2)
         end
-        return Guard.Wrap(object:TextBox(...))
+        return Guard.Wrap(Level.Run(object.TextBox, object, ...))
     end
     return setmetatable({}, {
         __call = make,
@@ -80,7 +81,12 @@ function Guard.Wrap(object)
                     for index = 1, given.n do
                         given[index] = Guard.Raw(given[index])
                     end
-                    local results = table.pack(value(object, table.unpack(given, 1, given.n)))
+                    local results
+                    if Level.Low() then
+                        results = table.pack(Level.Run(value, object, table.unpack(given, 1, given.n)))
+                    else
+                        results = table.pack(value(object, table.unpack(given, 1, given.n)))
+                    end
                     for index = 1, results.n do
                         results[index] = Guard.Wrap(results[index])
                     end
@@ -99,6 +105,9 @@ function Guard.Wrap(object)
             return Guard.Wrap(value)
         end,
         __newindex = function(_, key, value)
+            if Level.Low() then
+                Level.Note(Level.Low(), value)
+            end
             object[key] = value
         end,
         __tostring = function()

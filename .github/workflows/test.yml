@@ -1,0 +1,32 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get Luau and StyLua
+        run: |
+          mkdir -p "$HOME/bin" && cd "$HOME/bin"
+          curl -fsSL -o luau.zip https://github.com/luau-lang/luau/releases/download/0.751/luau-ubuntu.zip
+          curl -fsSL -o stylua.zip https://github.com/JohnnyMorganz/StyLua/releases/download/v2.7.0/stylua-linux-x86_64.zip
+          echo "5078ded062b0fbc9a9250974b4bcaa6cd10886c24ca4cefa75ef6ab6bd4af1e9  luau.zip" | sha256sum -c
+          echo "0614b17b21f02f8ac6f39723c5a2f1920c3421ecefa4e5a79e0e7a871d821849  stylua.zip" | sha256sum -c
+          unzip -q luau.zip && unzip -q stylua.zip && chmod +x luau* stylua
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: |
+          python3 tools/build.py
+          python3 tools/sheet.py
+      - name: The built files match the source
+        run: git status --short && test -z "$(git status --porcelain)"
+      - name: Test
+        run: python3 tests/run.py

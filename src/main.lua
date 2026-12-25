@@ -4,6 +4,7 @@ local Theme = use("theme")
 local Util = use("util")
 local Env = use("env")
 local Builder = use("builder")
+local Level = use("level")
 
 local Emberpine = {
     Version = "@@VERSION@@",
@@ -20,14 +21,14 @@ local Emberpine = {
 }
 
 function Emberpine.new(options)
-    return Guard.Wrap(Hub.new(options))
+    return Guard.Wrap(Level.Run(Hub.new, options))
 end
 
 Emberpine.Window = Emberpine.new
 
 function Emberpine.Obsidian()
     local Obsidian = use("obsidian")
-    return Obsidian.Library(), Obsidian.SaveManager(), Obsidian.ThemeManager()
+    return Level.Run(Obsidian.Library), Level.Run(Obsidian.SaveManager), Level.Run(Obsidian.ThemeManager)
 end
 
 function Emberpine.BuildTime()

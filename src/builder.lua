@@ -1,9 +1,12 @@
+local Level = use("level")
+
 local Builder = { Budget = 0.002, Worst = 0 }
 
 local queue, first, last = {}, 1, 0
 local busy = false
 
 local function work()
+    Level.Raise()
     while first <= last do
         local started = os.clock()
         repeat

@@ -3,12 +3,14 @@ local Env = use("env")
 local Hub = use("hub")
 local Icons = use("icons")
 local Pointer = use("pointer")
+local Safe = use("safe")
 local Scope = use("scope")
 local Section = use("section")
 local Surface = use("surface")
 local Theme = use("theme")
 local Toast = use("toast")
 local Util = use("util")
+local Level = use("level")
 
 local Obsidian = {}
 
@@ -1374,7 +1376,7 @@ function Group:Cover()
     if card then
         card.Visible = not self.Away
         if self.Top then
-            card.LayoutOrder = -1
+            Safe.Put(card, "LayoutOrder", -1)
         end
     elseif waiting and not self.Waiting and (view.Done[section] or hub.Open and view.Frame.Visible) then
         self.Waiting = true
@@ -1508,9 +1510,7 @@ local crews
 local function teams()
     local list = {}
     pcall(function()
-        crews = crews or (cloneref or function(object)
-            return object
-        end)(game:GetService("Teams"))
+        crews = crews or Env.Service("Teams")
         list = crews:GetTeams()
         table.sort(list, function(a, b)
             return a.Name:lower() < b.Name:lower()
@@ -1672,7 +1672,7 @@ function Group:AddImage(idx, info)
     idx, info = split(idx, info)
     local object = Instance.new("ImageLabel")
     local element = self:Frame("Image", idx, info, 200, object)
-    object.BackgroundTransparency = 1
+    Safe.Put(object, "BackgroundTransparency", 1)
     object.BorderSizePixel = 0
     object.ScaleType = Enum.ScaleType.Fit
     object.Size = UDim2.fromScale(1, 1)
@@ -1697,7 +1697,7 @@ end
 function Group:AddViewport(idx, info)
     idx, info = split(idx, info)
     local frame = Instance.new("ViewportFrame")
-    frame.BackgroundTransparency = 1
+    Safe.Put(frame, "BackgroundTransparency", 1)
     frame.BorderSizePixel = 0
     frame.Size = UDim2.fromScale(1, 1)
     local element = self:Frame("Viewport", idx, info, 200)
@@ -1775,8 +1775,8 @@ local groupShape = {
             return self.Section.Closed == true
         elseif key == "Container" and not rawget(self, "Destroyed") then
             local frame = Instance.new("Frame")
-            frame.AutomaticSize = Enum.AutomaticSize.Y
-            frame.BackgroundTransparency = 1
+            Safe.Put(frame, "AutomaticSize", Enum.AutomaticSize.Y)
+            Safe.Put(frame, "BackgroundTransparency", 1)
             frame.Size = UDim2.fromScale(1, 0)
             local list = Instance.new("UIListLayout")
             list.Padding = UDim.new(0, 8)
@@ -1853,7 +1853,7 @@ end
 function Group:SetupDependencies(needs)
     for _, need in needs do
         if type(need) ~= "table" or need[1] == nil or need[2] == nil then
-            error("Emberpine: each dependency needs a control and a value, like { Toggles.Farm, true }", 2)
+            Level.Fail("Emberpine: each dependency needs a control and a value, like { Toggles.Farm, true }")
         end
     end
     self.Dependencies = needs
@@ -2051,6 +2051,7 @@ function Tab:Tabbox(info, side, parent)
     else
         table.insert(self.Tabboxes, box)
     end
+    Level.Wrap(box)
     return box
 end
 
@@ -2233,7 +2234,7 @@ function Tab:AddKeyBox(first, second)
         listener, expected = second, tostring(first)
     end
     if type(listener) ~= "function" then
-        error("Emberpine: AddKeyBox needs a function that gets the typed key", 2)
+        Level.Fail("Emberpine: AddKeyBox needs a function that gets the typed key")
     end
     local home, library = self:Home(), self.Library
     local input = home:Make("Input", nil, {})
@@ -2429,7 +2430,7 @@ local function dialogs(library, hub, idx, info)
         local button = footer[name]
         if button then
             button.Off = disabled == true
-            button.Object.TextTransparency = button.Off and 0.6 or 0
+            Safe.Put(button.Object, "TextTransparency", button.Off and 0.6 or 0)
         end
     end
 
@@ -2495,6 +2496,7 @@ local function dialogs(library, hub, idx, info)
         library.Dialogues[idx] = dialog
     end
     library.ActiveDialog = dialog
+    Level.Wrap(dialog)
     return dialog
 end
 
@@ -2754,8 +2756,14 @@ quiet(
     helpers
 )
 
+for _, class in { Element, View, Clip, Group, Tab, Note } do
+    Level.Wrap(class)
+end
+
+Level.Wrap(helpers)
+
 function Obsidian.Library()
-    local touch = Env.Input.TouchEnabled and not Env.Input.MouseEnabled
+    local touch = Safe.Read(Env.Input, "TouchEnabled", false) and not Safe.Read(Env.Input, "MouseEnabled", true)
     local Library = {
         Animations = {},
         Buttons = {},
@@ -2829,9 +2837,7 @@ function Obsidian.Library()
         if type(listener) ~= "function" then
             return
         end
-        local results = table.pack(xpcall(listener, function(message)
-            return tostring(message) .. "\n" .. debug.traceback()
-        end, ...))
+        local results = table.pack(Level.Trace(listener, ...))
         if results[1] then
             return table.unpack(results, 2, results.n)
         end
@@ -2856,7 +2862,7 @@ function Obsidian.Library()
             for property, name in props do
                 local value
                 if type(name) == "function" then
-                    local ok, given = pcall(name)
+                    local ok, given = Level.Call(name)
                     value = ok and given or nil
                 else
                     value = Library.Scheme[name]
@@ -2996,7 +3002,7 @@ function Obsidian.Library()
             local word = side:lower()
             local left, top = word:find("left") ~= nil, word:find("top") ~= nil
             local holder = toast.Holder
-            holder.AnchorPoint = Vector2.new(left and 0 or 1, top and 0 or 1)
+            Safe.Put(holder, "AnchorPoint", Vector2.new(left and 0 or 1, top and 0 or 1))
             holder.Position = UDim2.new(left and 0 or 1, left and 14 or -14, top and 0 or 1, top and 14 or -14)
         end
     end
@@ -3053,6 +3059,7 @@ function Obsidian.Library()
                 self.Destroyed = true
                 drop(waiting, early)
             end
+            Level.Wrap(button)
             return button
         end
         local slot, taken = 0, {}
@@ -3123,6 +3130,7 @@ function Obsidian.Library()
             drop(Library.DraggableElements, object)
             scope:Sweep()
         end
+        Level.Wrap(button)
         return button
     end
 
@@ -3154,6 +3162,7 @@ function Obsidian.Library()
             self.Label:Destroy()
         end
         quiet("SetIcon SetIconPosition", label)
+        Level.Wrap(label)
         return label
     end
 
@@ -3330,6 +3339,7 @@ function Obsidian.Library()
         if hub and hub.Open then
             Library:Toggle(false)
         end
+        Level.Wrap(loading)
         Library.ActiveLoading = loading
         loading:SetCurrentStep(loading.CurrentStep)
         return loading
@@ -3606,7 +3616,7 @@ function Obsidian.Library()
 
     local function binds()
         local frame = Instance.new("Frame")
-        frame.BackgroundTransparency = 1
+        Safe.Put(frame, "BackgroundTransparency", 1)
         frame.Position = UDim2.new(0, 6, 0.5, 0)
         frame.Visible = hub.Look.List
         frame.Parent = hub.Gui
@@ -3678,7 +3688,7 @@ function Obsidian.Library()
             Server = false,
             StartHidden = info.AutoShow == false or Library.ActiveLoading ~= nil,
             Title = title,
-        })
+        }, true)
         hub = mine
         table.insert(windows, mine)
         hub.Busy = function()
@@ -3736,7 +3746,7 @@ function Obsidian.Library()
             given.IsCustomTab = true
             local tab = enter(given)
             local frame = Instance.new("Frame")
-            frame.BackgroundTransparency = 1
+            Safe.Put(frame, "BackgroundTransparency", 1)
             frame.Size = UDim2.fromScale(1, 1)
             local home = tab:Home()
             home:Make("Custom", nil, {}):Begin(home.Section:Custom({ Height = 400, Object = frame }))
@@ -3774,6 +3784,7 @@ function Obsidian.Library()
             Library.CornerRadius = math.min(tonumber(radius) or Library.CornerRadius, 20)
         end
         quiet("SetBackgroundImage SetAnimations SetAlwaysOnTop SetSnapping ShowTabInfo HideTabInfo RefreshTitleSize", Window)
+        Level.Wrap(Window)
         setmetatable(Window, {
             __index = function(_, key)
                 if key == "MainFrame" then
@@ -3802,6 +3813,7 @@ function Obsidian.Library()
             return bind or keyCode(hub and hub.Look.Key) or Enum.KeyCode.RightControl
         end,
     }
+    Level.Wrap(Library, "SafeCallback")
     setmetatable(Library, {
         __index = function(_, key)
             local read = live[key]
@@ -3810,7 +3822,7 @@ function Obsidian.Library()
             end
             return helpers[key]
         end,
-        __newindex = function(_, key, value)
+        __newindex = Level.Cover(function(_, key, value)
             if key == "ToggleKeybind" then
                 local picker = type(value) == "table" and value.Type == "KeyPicker"
                 bind = picker and value or nil
@@ -3828,7 +3840,7 @@ function Obsidian.Library()
             else
                 rawset(Library, key, value)
             end
-        end,
+        end),
     })
     Env.Shared.Library = Library
     return Library
@@ -4236,7 +4248,7 @@ function Obsidian.SaveManager()
     function Save:BuildConfigSection(tab)
         local library = Save.Library
         if not library then
-            error("Emberpine: call SaveManager:SetLibrary(Library) first", 2)
+            Level.Fail("Emberpine: call SaveManager:SetLibrary(Library) first")
         end
         local box = tab:AddRightGroupbox("Configuration", "folder-cog")
         Save:SetIgnoreIndexes({ "SaveManager_ConfigList", "SaveManager_ConfigName", "SaveManager_Start" })
@@ -4316,6 +4328,7 @@ function Obsidian.SaveManager()
         return box
     end
 
+    Level.Wrap(Save)
     return Save
 end
 
@@ -4419,6 +4432,7 @@ function Obsidian.ThemeManager()
     end
     quiet("LoadDefault SetDefaultTheme ThemeUpdate UpdateContrastWarning GetCustomTheme", themes)
     Env.Shared.ObsidianThemeManager = themes
+    Level.Wrap(themes)
     return themes
 end
 

@@ -1,6 +1,7 @@
 local Scope = use("scope")
 local Screen = use("screen")
 local Surface = use("surface")
+local Level = use("level")
 
 local Toast = {}
 Toast.__index = Toast
@@ -197,7 +198,7 @@ function Toast:Draw(entry)
             self:Close(entry)
             if pressed then
                 task.spawn(function()
-                    local ok, problem = pcall(pressed)
+                    local ok, problem = Level.Call(pressed)
                     if not ok then
                         self.Hub:Log(entry.Title .. ": " .. tostring(problem))
                     end

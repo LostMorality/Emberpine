@@ -1,3 +1,5 @@
+local Safe = use("safe")
+
 local Lamp = {}
 
 local steps = {}
@@ -19,13 +21,13 @@ function Lamp.new(scope, props, parent)
         frame.Visible = state ~= "off"
         scope:Repaint(entry, "BackgroundColor3", state == "problem" and "bad" or "lamp")
         if state == "waiting" and not dash then
-            dash = Instance.new("UIGradient")
-            dash.Rotation = 90
-            dash.Transparency = dashes
+            dash = Safe.New("UIGradient")
+            Safe.Put(dash, "Rotation", 90)
+            Safe.Put(dash, "Transparency", dashes)
             dash.Parent = frame
         end
         if dash then
-            dash.Enabled = state == "waiting"
+            Safe.Put(dash, "Enabled", state == "waiting")
         end
     end,
         frame
