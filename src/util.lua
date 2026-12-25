@@ -154,9 +154,13 @@ local function spans(text)
     text = text:gsub("%*(.-)%*", wrap("i"))
     text = text:gsub("~~(.-)~~", wrap("s"))
     text = text:gsub("\1(%d+)\2", function(index)
-        return '<font size="14" family="rbxasset://fonts/families/RobotoMono.json">' .. codes[tonumber(index)] .. "</font>"
+        return '<font size="' .. Util.Size(16) .. '" family="rbxasset://fonts/families/RobotoMono.json">' .. codes[tonumber(index)] .. "</font>"
     end)
     return text
+end
+
+function Util.Size(size)
+    return size
 end
 
 function Util.Markdown(source)
@@ -166,7 +170,7 @@ function Util.Markdown(source)
         local title = line:match("^#+%s+(.+)$")
         local bullet = line:match("^%s*[%-%*]%s+(.+)$")
         if title then
-            table.insert(lines, '<font size="20"><b>' .. spans(title) .. "</b></font>")
+            table.insert(lines, '<font size="' .. Util.Size(22) .. '"><b>' .. spans(title) .. "</b></font>")
         elseif bullet then
             table.insert(lines, "  •  " .. spans(bullet))
         else

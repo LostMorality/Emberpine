@@ -153,7 +153,7 @@ for seed = 1, SEEDS do
                 local got = hub.Items["Emberpine." .. id].Value
                 say(got == want, ("Settings %s shows %s, real %s"):format(id, tostring(got), tostring(want)))
             end
-            for _, id in { "Theme", "Visibility", "Size", "Motion", "Key", "List", "Messages", "Tips" } do
+            for _, id in { "Theme", "Visibility", "Size", "Text", "Motion", "Key", "List", "Messages", "Tips" } do
                 eq(id, look[id])
             end
             eq("Accent", look.Accent and fake.Env.Color3.fromHex(look.Accent) or Theme.Sets[look.Theme].lamp)
@@ -303,8 +303,8 @@ for seed = 1, SEEDS do
                 end
                 verify(was, "Theme")
             elseif act == 22 then
-                local id = any({ "Visibility", "Size", "Motion", "Key", "List", "Messages", "Tips", "Auto", "Start" })
-                local v = ({ Visibility = r(100), Size = any({ "S", "M", "L", "Q" }), Key = any({ "P", "None", "F4", "junk" }) })[id]
+                local id = any({ "Visibility", "Size", "Text", "Motion", "Key", "List", "Messages", "Tips", "Auto", "Start" })
+                local v = ({ Visibility = r(100), Size = any({ "S", "M", "L", "Q", 60, 133 }), Text = any({ 70, 100, 131, 160, "Q" }), Key = any({ "P", "None", "F4", "junk" }) })[id]
                 if v == nil then
                     v = chance(0.6)
                 end

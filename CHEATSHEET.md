@@ -4,7 +4,7 @@ Every control, option and call on one page. New here? Start with the [guide](REA
 
 ## The menu
 
-`Emberpine.new({ ... })` takes: `About`, `Bar`, `Configs`, `Height`, `Id`, `Name`, `OpenKey`, `Renamed`, `Save`, `Script`, `Server`, `Settings`, `SideList`, `Size`, `StartHidden`, `Theme`, `Title`, `Version`, `Visibility`, `Width`
+`Emberpine.new({ ... })` takes: `About`, `Bar`, `Configs`, `Height`, `Id`, `Name`, `OpenKey`, `Renamed`, `Save`, `Script`, `Server`, `Settings`, `SideList`, `Size`, `StartHidden`, `TextSize`, `Theme`, `Title`, `Version`, `Visibility`, `Width`
 
 ## Controls
 

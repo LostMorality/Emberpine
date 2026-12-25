@@ -1,8 +1,41 @@
 local Env = use("env")
 local Safe = use("safe")
 local Theme = use("theme")
+local Util = use("util")
 
-local Fit = { Scales = setmetatable({}, { __mode = "k" }) }
+local Fit = { Scales = setmetatable({}, { __mode = "k" }), Text = 100 }
+
+local normal = 1.15
+local ratio = normal
+
+Fit.Sizes = { S = 88, M = 100, L = 115, XL = 150 }
+
+function Fit.Percent(value, low, high)
+    value = Fit.Sizes[value] or tonumber(value)
+    return value and value == value and math.clamp(math.round(value), low, high) or nil
+end
+
+function Fit.Use(percent)
+    Fit.Text, ratio = percent, percent / 100 * normal
+end
+
+function Fit.Ratio()
+    return ratio
+end
+
+function Fit.Size(size)
+    return math.max(1, math.round(size * ratio))
+end
+
+function Fit.Row(height)
+    return math.round(height + 29 * (ratio - 1))
+end
+
+function Fit.Wide(width)
+    return math.round(width * ratio)
+end
+
+Util.Size = Fit.Size
 
 local capped = setmetatable({}, { __mode = "k" })
 local waiting = {}

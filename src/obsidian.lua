@@ -1,4 +1,5 @@
 local Controls = use("controls")
+local Fit = use("fit")
 local Env = use("env")
 local Hub = use("hub")
 local Icons = use("icons")
@@ -2320,7 +2321,7 @@ local function press(scope, parent, name, given)
             BackgroundColor3 = style == "Primary" and "lamp" or "raise",
             TextColor3 = style == "Primary" and "ink" or style == "Destructive" and "bad" or "text",
         },
-        Size = UDim2.fromOffset(60, 34),
+        Size = UDim2.fromOffset(60, Fit.Row(34)),
         Text = plain(given.Title or name),
         TextXAlignment = Enum.TextXAlignment.Center,
     }, parent)
@@ -2357,7 +2358,7 @@ local function dialogs(library, hub, idx, info)
     local function words(order, size, color, own)
         local label = scope:Make("TextLabel", {
             AutomaticSize = Enum.AutomaticSize.Y,
-            Bold = size == 20,
+            Bold = size == 22,
             LayoutOrder = order,
             Pad = { 0, 14, 0, 14 },
             Paint = { TextColor3 = color },
@@ -2371,8 +2372,8 @@ local function dialogs(library, hub, idx, info)
         end
         return label
     end
-    local head = words(1, 20, "text", info.TitleColor)
-    local text = words(2, 17, "dim", info.DescriptionColor)
+    local head = words(1, 22, "text", info.TitleColor)
+    local text = words(2, 19, "dim", info.DescriptionColor)
     local body = scope:Make("Frame", {
         AutomaticSize = Enum.AutomaticSize.Y,
         BackgroundTransparency = 1,
@@ -2811,6 +2812,8 @@ function Obsidian.Library()
         SpecificCorners = {},
         TabButtons = {},
         Tabs = {},
+        TextScale = Fit.Ratio(),
+        TextScaleSignals = {},
         Toggles = {},
         TweenInfo = TweenInfo.new(0.1),
         Unloaded = false,
@@ -2910,7 +2913,7 @@ function Obsidian.Library()
                 Closed = false,
                 Listen = Hub.Listen,
                 Log = nothing,
-                Look = { Messages = true, Size = "M" },
+                Look = { Messages = true, Size = 100, Text = 100 },
                 Scope = Scope.new(),
                 Signals = {},
             }
@@ -3014,7 +3017,7 @@ function Obsidian.Library()
         end
         Library.DPIScale = percent / 100
         if hub and not hub.Closed then
-            hub.Look.Size = Library.DPIScale < 0.9 and "S" or Library.DPIScale > 1.1 and "L" or "M"
+            hub.Look.Size = Fit.Percent(percent, 60, 150)
             hub:Signal("look")
         end
     end
@@ -3070,14 +3073,21 @@ function Obsidian.Library()
             slot += 1
         end
         local scope = Scope.new(hub.Scope)
+        local function high()
+            return image and 44 or Fit.Row(40)
+        end
+        local function home()
+            return UDim2.fromOffset(6, 6 + math.max(50, Fit.Row(46)) * slot)
+        end
+        local rest = home()
         local object = scope:Make("TextButton", {
             AutomaticSize = Enum.AutomaticSize.X,
             Bold = true,
             Corner = 8,
             Pad = { 0, 12, 0, 12 },
             Paint = { BackgroundColor3 = "bg", TextColor3 = "text" },
-            Position = UDim2.fromOffset(6, 6 + 50 * slot),
-            Size = UDim2.fromOffset(44, 44),
+            Position = rest,
+            Size = UDim2.fromOffset(44, high()),
             Text = image and "" or plain(text or "Button"),
             TextXAlignment = Enum.TextXAlignment.Center,
             ZIndex = 9,
@@ -3094,6 +3104,14 @@ function Obsidian.Library()
                 Size = UDim2.fromOffset(size or 24, size or 24),
             }, object)
         end
+        hub:Listen("text", scope, function()
+            Safe.Put(object, "TextSize", Fit.Size(19))
+            object.Size = UDim2.fromOffset(44, high())
+            if object.Position == rest then
+                rest = home()
+                object.Position = rest
+            end
+        end)
         local from, start, moved
         Pointer.Drag(scope, object, {
             Start = function(input)
@@ -3359,6 +3377,20 @@ function Obsidian.Library()
         table.insert(Library.UnloadSignals, listener)
     end
 
+    function Library:OnTextScale(listener)
+        table.insert(Library.TextScaleSignals, listener)
+    end
+
+    local function rescale()
+        if Library.Unloaded or Library.TextScale == Fit.Ratio() then
+            return
+        end
+        Library.TextScale = Fit.Ratio()
+        for _, listener in table.clone(Library.TextScaleSignals) do
+            Library:SafeCallback(listener, Library.TextScale)
+        end
+    end
+
     function Library:GiveSignal(connection)
         local kind = typeof(connection)
         if kind == "RBXScriptConnection" or kind == "RBXScriptSignal" or kind == "table" then
@@ -3418,6 +3450,7 @@ function Obsidian.Library()
                 "Registry",
                 "Signals",
                 "Tabs",
+                "TextScaleSignals",
                 "Toggles",
                 "UnloadSignals",
             }
@@ -3696,6 +3729,8 @@ function Obsidian.Library()
         end
         hub:Ready()
         Library.Hub, Library.ScreenGui = hub, hub.Gui
+        hub:Listen("text", hub.Scope, rescale)
+        rescale()
         Theme.Listeners[themed] = true
         recolor()
         adopt()

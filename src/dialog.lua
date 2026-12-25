@@ -1,4 +1,5 @@
 local Env = use("env")
+local Fit = use("fit")
 local Scope = use("scope")
 local Screen = use("screen")
 local Surface = use("surface")
@@ -42,7 +43,7 @@ local function card(hub, title, text)
         Size = UDim2.fromScale(1, 0),
         RichText = true,
         Text = Util.Escape(title),
-        TextSize = 20,
+        TextSize = 22,
         TextWrapped = true,
     }, frame)
     local list = scope:Make("ScrollingFrame", {
@@ -60,7 +61,7 @@ local function card(hub, title, text)
     }, list)
     local function fit()
         local area, factor = Surface.Area(hub), Surface.Factor(hub)
-        frame.Size = UDim2.fromOffset(math.min(360, area.X / factor - 24), 0)
+        frame.Size = UDim2.fromOffset(math.min(Fit.Wide(330), area.X / factor - 24), 0)
         local rest = (frame.AbsoluteSize.Y - (list.Visible and list.AbsoluteSize.Y or 0)) / factor
         local room = math.max(40, area.Y / factor - 24 - rest)
         list.Size = UDim2.new(1, 0, 0, math.min(body.AbsoluteSize.Y / factor, room))
@@ -82,7 +83,7 @@ end
 
 local function buttons(scope, frame, list, pressed)
     local holder =
-        scope:Make("Frame", { BackgroundTransparency = 1, LayoutOrder = 9, Pad = { 6, 0, 0, 0 }, Size = UDim2.new(1, 0, 0, 42) }, frame)
+        scope:Make("Frame", { BackgroundTransparency = 1, LayoutOrder = 9, Pad = { 6, 0, 0, 0 }, Size = UDim2.new(1, 0, 0, 8 + Fit.Row(34)) }, frame)
     scope:Make("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8) }, holder)
     for index, name in list do
         local button = scope:Make("TextButton", {
@@ -108,7 +109,7 @@ local function entry(scope, frame, empty)
         Pad = { 0, 10, 0, 10 },
         Paint = { BackgroundColor3 = "bg", TextColor3 = "text", PlaceholderColor3 = "dim" },
         PlaceholderText = empty or "",
-        Size = UDim2.new(1, 0, 0, 36),
+        Size = UDim2.new(1, 0, 0, Fit.Row(36)),
         ClipsDescendants = true,
     }, frame)
 end

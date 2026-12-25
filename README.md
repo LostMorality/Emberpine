@@ -407,7 +407,7 @@ You get this without writing anything.
 <img src="images/settings.png" width="820" alt="The Settings tab with configs, look, share and menu boxes">
 
 - **Configs:** save, load, load on start, save by itself, delete, and a code to share a setup with a friend. You see what a code changes before you use it, and there is an Undo.
-- **Look:** theme, your own color, how see-through the window is (30% to 100%), size, animations.
+- **Look:** theme, your own color, how see-through the window is (30% to 100%), animations, and two sliders: **Menu Size** (60% to 150%) makes the whole menu bigger or smaller, **Text Size** (70% to 160%) only the words. Set your own starting point with `Size = 120` and `TextSize = 110` in `Emberpine.new`.
 - **Server:** rejoin, or copy a line that brings a friend to your server.
 - **Menu:** Pause Everything, the open key, the side list, messages, tooltips, center the window, copy the log, unload.
 
@@ -422,7 +422,7 @@ local Hub = Emberpine.new({ Title = "My Farm", Script = "MyFarm.lua" })
 
 ### For the player
 
-<img src="images/rowmenu.png" width="689" alt="The small right-click menu on a row, and the side list with two pinned switches">
+<img src="images/rowmenu.png" width="715" alt="The small right-click menu on a row, and the side list with two pinned switches">
 
 - **Right click a name** (hold it on a phone) for a small menu: **Set Key**, **Pin to Side List** and **Back to Default**.
 - **Pinned switches** stay in the side list while the menu is hidden. Click or tap them there to flip them.
@@ -480,8 +480,8 @@ Not carried over: videos, pop-out boxes, watermarks, and Obsidian's own theme co
 The one line above always loads the newest Emberpine. If other people use your script, load one fixed version instead. It never changes, and this also keeps a copy so it still starts when GitHub is down.
 
 ```lua
-local file = "Emberpine-1.2.0.lua"
-local link = "https://raw.githubusercontent.com/LostMorality/Emberpine/v1.2.0/dist/Emberpine.lua"
+local file = "Emberpine-1.3.0.lua"
+local link = "https://raw.githubusercontent.com/LostMorality/Emberpine/v1.3.0/dist/Emberpine.lua"
 local ending = 'return use%("main"%)%s*$'
 
 local ok, code = pcall(function()
@@ -499,7 +499,7 @@ local Emberpine = loadstring(code)()
 local Hub = Emberpine.new("My Script")
 ```
 
-To update, change `1.2.0` in both lines and try your script once. Calls that work today keep working: every example from older versions is tested again before a new one goes up.
+To update, change `1.3.0` in both lines and try your script once. Calls that work today keep working: every example from older versions is tested again before a new one goes up.
 
 ## If something goes wrong
 

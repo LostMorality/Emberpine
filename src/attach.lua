@@ -1,4 +1,5 @@
 local Scope = use("scope")
+local Fit = use("fit")
 local Safe = use("safe")
 local Surface = use("surface")
 local Builder = use("builder")
@@ -99,6 +100,13 @@ function Attach.new(hub, options)
     hub:Listen("look", self.Scope, function()
         self:Place()
     end)
+    hub:Listen("text", self.Scope, function()
+        if self.Drawn then
+            self.Drawn:Sweep()
+            self.Drawn, self.Frame = nil, nil
+        end
+        self:Place()
+    end)
     Screen.Watch(self.Scope, function()
         self:Place()
     end)
@@ -151,7 +159,7 @@ function Attach:Draw()
         Corner = 10,
         Pad = { 0, 0, 8, 0 },
         Paint = { BackgroundColor3 = "bg" },
-        Size = UDim2.fromOffset(tonumber(self.Options.Width) or 258, 0),
+        Size = UDim2.fromOffset(tonumber(self.Options.Width) or Fit.Wide(240), 0),
         Visible = false,
         ZIndex = 6,
     })
@@ -162,9 +170,9 @@ function Attach:Draw()
         Bold = true,
         Pad = { 0, 14, 0, 28 },
         Paint = { TextColor3 = "text" },
-        Size = UDim2.new(1, 0, 0, 40),
+        Size = UDim2.new(1, 0, 0, Fit.Row(40)),
         Text = self.Options.Title or hub.Title,
-        TextSize = 18,
+        TextSize = 20,
         TextTruncate = Enum.TextTruncate.AtEnd,
     }, self.Frame)
     scope:Make("Frame", {
@@ -205,7 +213,7 @@ end
 
 function Attach:Fit()
     local factor = Surface.Factor(self.Hub)
-    local room = Surface.Area(self.Hub).Y / factor - 64
+    local room = Surface.Area(self.Hub).Y / factor - 24 - Fit.Row(40)
     self.List.Size = UDim2.new(1, 0, 0, math.ceil(math.clamp(self.Layout.AbsoluteContentSize.Y / factor, 0, math.max(60, room))))
 end
 
@@ -275,8 +283,8 @@ function Attach.Badge(hub, owner, object, options)
         Corner = 5,
         Pad = { 0, 8, 0, 16 },
         Paint = { BackgroundColor3 = "bg", TextColor3 = "text" },
-        Size = UDim2.fromOffset(20, 22),
-        TextSize = 15,
+        Size = UDim2.fromOffset(20, Fit.Row(22)),
+        TextSize = 17,
         ZIndex = 5,
     })
     self.Bar = scope:Make("Frame", {
@@ -296,11 +304,17 @@ function Attach.Badge(hub, owner, object, options)
         local shown = visible(object)
         if shown and clip then
             local low, room = Surface.Spot(hub, clip)
-            shown = y <= low.Y + room.Y and y - 22 >= low.Y and x >= low.X and x <= low.X + room.X
+            shown = y <= low.Y + room.Y and y - Fit.Row(22) * Surface.Factor(hub) >= low.Y and x >= low.X and x <= low.X + room.X
         end
         self.Label.Visible = shown
         self.Label.Position = UDim2.fromOffset(x, y)
     end
+    hub:Listen("text", scope, function()
+        Safe.Put(self.Label, "TextSize", Fit.Size(17))
+        self.Label.Size = UDim2.fromOffset(20, Fit.Row(22))
+        place()
+    end)
+    hub:Listen("look", scope, place)
     follow(scope, object, place)
     if clip then
         Safe.Changed(scope, clip, "CanvasPosition", place)

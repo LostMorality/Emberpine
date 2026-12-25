@@ -1,4 +1,5 @@
 local Safe = use("safe")
+local Fit = use("fit")
 local Env = use("env")
 local Scope = use("scope")
 local Screen = use("screen")
@@ -82,22 +83,22 @@ function Rowmenu.Open(scope, item, anchor, note)
     if #list == 0 or scope.Dead or hub.Closed then
         return false
     end
-    local line = (Screen.Phone or Screen.Touch) and 44 or 32
+    local line = Fit.Row((Screen.Phone or Screen.Touch) and 44 or 32)
     local top = 0
     if note then
         for part in note:gmatch("[^\n]+") do
-            top += math.ceil(#part / 24) * 18
+            top += math.ceil(#part / 24) * Fit.Wide(24)
         end
-        top = math.min(top, 108) + 10
+        top = math.min(top, Fit.Wide(144)) + 10
     end
-    Popup.Open(hub, anchor, width, #list * line + 10 + top, function(pop, frame)
+    Popup.Open(hub, anchor, Fit.Wide(width), #list * line + 10 + top, function(pop, frame)
         if note then
             pop:Make("TextLabel", {
                 Paint = { TextColor3 = "dim" },
                 Position = UDim2.fromOffset(12, 6),
                 Size = UDim2.new(1, -24, 0, top - 6),
                 Text = note,
-                TextSize = 15,
+                TextSize = 17,
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 TextWrapped = true,
                 TextYAlignment = Enum.TextYAlignment.Top,

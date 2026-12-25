@@ -404,10 +404,10 @@ for seed = FROM, TO do
             end
             say(#hub.Toast.Shown <= 3, "toasts")
             local look = hub.Look
-            for _, id in { "Theme", "Visibility", "Size", "Motion", "Key", "List", "Messages", "Tips" } do
+            for _, id in { "Theme", "Visibility", "Size", "Text", "Motion", "Key", "List", "Messages", "Tips" } do
                 local got = hub.Items["Emberpine." .. id].Value
                 say(
-                    got == look[id] or Env.Shared.EmberpineCapture ~= nil,
+                    got == look[id] or hub.Items["Emberpine." .. id].Held or id == "Key" and Env.Shared.EmberpineCapture ~= nil,
                     ("Settings %s shows %s, real %s"):format(id, tostring(got), tostring(look[id]))
                 )
             end

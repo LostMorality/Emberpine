@@ -1,4 +1,5 @@
 local Scope = use("scope")
+local Fit = use("fit")
 local Screen = use("screen")
 local Surface = use("surface")
 local Level = use("level")
@@ -11,17 +12,25 @@ local most = 3
 function Toast.Attach(hub)
     local self = setmetatable({ Hub = hub, Shown = {}, Waiting = {} }, Toast)
     hub.Toast = self
+    local function size()
+        return UDim2.fromOffset(math.min(Fit.Wide(264), math.floor(Surface.Area(hub).X / Surface.Factor(hub)) - 28), 0)
+    end
     self.Holder = hub.Scope:Make("Frame", {
         Name = "Messages",
         AnchorPoint = Vector2.new(1, 1),
         AutomaticSize = Enum.AutomaticSize.Y,
         BackgroundTransparency = 1,
         Position = UDim2.new(1, -14, 1, -14),
-        Size = UDim2.fromOffset(290, 0),
+        Size = size(),
         ZIndex = 70,
     }, hub.Gui)
     hub.Scope:Make("UIListLayout", { Padding = UDim.new(0, 8), VerticalAlignment = Enum.VerticalAlignment.Bottom }, self.Holder)
     Surface.Scale(hub, hub.Scope, self.Holder)
+    for _, name in { "look", "text" } do
+        hub:Listen(name, hub.Scope, function()
+            self.Holder.Size = size()
+        end)
+    end
 end
 
 local Note = {}
@@ -183,7 +192,7 @@ function Toast:Draw(entry)
             BackgroundTransparency = 1,
             LayoutOrder = 3,
             Pad = { 8, 0, 0, 0 },
-            Size = UDim2.new(1, 0, 0, Screen.Touch and 46 or 36),
+            Size = UDim2.new(1, 0, 0, 4 + Fit.Row(Screen.Touch and 42 or 32)),
         }, body)
         local button = scope:Make("TextButton", {
             Bold = true,

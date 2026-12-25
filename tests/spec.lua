@@ -1299,6 +1299,7 @@ test("a damaged settings file", function(fake, Emberpine)
     for index, look in
         {
             '{"Size":"XXL"}',
+            '{"Size":{},"Text":"big"}',
             '{"Key":"Nope"}',
             '{"Key":5}',
             '{"List":"yes"}',
@@ -1312,7 +1313,7 @@ test("a damaged settings file", function(fake, Emberpine)
         hub:Ready()
         fake.Step(1)
         check(
-            hub.Look.Size == "M" and hub.Look.Key == "RightControl" and hub.Look.List == true and hub.Look.Accent == nil,
+            hub.Look.Size == 100 and hub.Look.Text == 100 and hub.Look.Key == "RightControl" and hub.Look.List == true and hub.Look.Accent == nil,
             "starts normally with " .. look
         )
         hub:Unload()

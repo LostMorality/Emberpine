@@ -24,8 +24,7 @@ local Hub = {}
 
 Hub.__index = Hub
 local live = {}
-local shared = { "Theme", "Accent", "Visibility", "Motion" }
-local sizes = { "S", "M", "L", "XL" }
+local shared = { "Theme", "Accent", "Visibility", "Motion", "Text" }
 Hub.Guarded = "hub"
 
 local function running()
@@ -53,6 +52,7 @@ local known = {
     "SideList",
     "Size",
     "StartHidden",
+    "TextSize",
     "Theme",
     "Title",
     "Version",
@@ -93,9 +93,8 @@ local function look(saved)
         picked.Accent = saved.Accent
     end
     picked.Visibility = tonumber(saved.Visibility)
-    if table.find(sizes, saved.Size) then
-        picked.Size = saved.Size
-    end
+    picked.Size = Fit.Percent(saved.Size, 60, 150)
+    picked.Text = Fit.Percent(saved.Text, 70, 160)
     picked.Key = openKey(saved.Key)
     if type(saved.Pause) == "string" and openKey(saved.Pause:match("^(%w+):%a+$")) then
         picked.Pause = saved.Pause
@@ -188,7 +187,8 @@ function Hub.new(options, plain)
         Theme = saved.Theme or Theme.Sets[options.Theme] and options.Theme or "Pine",
         Accent = saved.Accent,
         Visibility = math.clamp(saved.Visibility or tonumber(options.Visibility) or 100, 30, 100),
-        Size = saved.Size or table.find(sizes, options.Size) and options.Size or "M",
+        Size = saved.Size or Fit.Percent(options.Size, 60, 150) or 100,
+        Text = saved.Text or Fit.Percent(options.TextSize, 70, 160) or live[1] and live[1].Look.Text or 100,
         Key = saved.Key or openKey(options.OpenKey) or "RightControl",
         List = if saved.List ~= nil then saved.List else options.SideList ~= false,
         Tips = saved.Tips ~= false,
@@ -209,8 +209,12 @@ function Hub.new(options, plain)
         local near = Util.Closest(options.Theme, Theme.Order)
         hub:Warn(("there is no theme called %q.%s"):format(tostring(options.Theme), near and (" Did you mean %q?"):format(near) or ""))
     end
-    if options.Size ~= nil and not table.find(sizes, options.Size) then
-        hub:Warn('Size is "S", "M", "L" or "XL"')
+    local size, text = Fit.Percent(options.Size, 60, 150), Fit.Percent(options.TextSize, 70, 160)
+    if options.Size ~= nil and (not size or size ~= (Fit.Sizes[options.Size] or tonumber(options.Size))) then
+        hub:Warn('Size is a number from 60 to 150, or "S", "M", "L" or "XL"')
+    end
+    if options.TextSize ~= nil and (not text or text ~= tonumber(options.TextSize)) then
+        hub:Warn("TextSize is a number from 70 to 160")
     end
     if options.OpenKey ~= nil and not openKey(options.OpenKey) then
         hub:Warn(("there is no key called %q, so the menu opens with %s"):format(tostring(options.OpenKey), hub.Look.Key))
@@ -218,11 +222,16 @@ function Hub.new(options, plain)
     Theme.Motion = hub.Look.Motion
     Theme.Use(hub.Look.Theme, hub.Look.Accent)
     Theme.Fade(hub.Look.Visibility / 100)
+    local grown = Fit.Text ~= hub.Look.Text
+    Fit.Use(hub.Look.Text)
     for _, other in live do
         for _, name in shared do
             other.Look[name] = hub.Look[name]
         end
         other:Signal("look")
+        if grown then
+            other:Signal("text")
+        end
     end
     table.insert(live, hub)
     hub.Scope:Add(function()
@@ -867,6 +876,11 @@ function Hub:SetLook(name, value)
     if self.Closed then
         return
     end
+    if name == "Size" then
+        value = Fit.Percent(value, 60, 150) or self.Look.Size
+    elseif name == "Text" then
+        value = Fit.Percent(value, 70, 160) or self.Look.Text
+    end
     local stale = name == "Theme" and (self.Look.Accent or Theme.Accent or Theme.Name ~= value or self.Picked.Theme ~= value)
     if self.Look[name] == value and not stale then
         return
@@ -884,9 +898,14 @@ function Hub:SetLook(name, value)
         Theme.Fade(value / 100)
     elseif name == "Motion" then
         Theme.Motion = value
+    elseif name == "Text" then
+        Fit.Use(value)
     end
     for _, hub in changed do
         hub:Signal("look")
+        if name == "Text" then
+            hub:Signal("text")
+        end
         hub:LookLater()
     end
 end

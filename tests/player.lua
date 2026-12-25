@@ -636,7 +636,7 @@ test("size XL", function(fake, Emberpine)
     check(Surface.Factor(hub) < 1.5 and size.X <= 900 and size.Y <= 500, ("fits, %d x %d"):format(size.X, size.Y))
     hub:Unload()
     hub = Emberpine.new("Size")
-    check(hub.Look.Size == "XL", "saved")
+    check(hub.Look.Size == 150, "saved")
 end)
 
 test("controller buttons", function(fake, Emberpine)

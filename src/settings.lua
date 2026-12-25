@@ -1,4 +1,5 @@
 local Env = use("env")
+local Fit = use("fit")
 local Theme = use("theme")
 local Util = use("util")
 local Report = use("report")
@@ -353,17 +354,31 @@ function Settings.Build(hub)
     visible:On(function(value)
         hub:SetLook("Visibility", value)
     end)
-    style
-        :Choice("Size", {
-            Default = look.Size,
-            Id = "Emberpine.Size",
+    local function scale(name, id, low, high, tip)
+        local item = style:Slider(name, {
+            Default = look[id],
+            Id = "Emberpine." .. id,
+            Max = high,
+            Min = low,
             Save = false,
-            Tip = "Makes the whole menu smaller or bigger.",
-            Values = { "S", "M", "L", "XL" },
+            Tip = tip,
+            Unit = "%",
         })
-        :On(function(value)
-            hub:SetLook("Size", value)
+        local old = item.Set
+        item.Set = function(self, value)
+            return old(self, Fit.Percent(value, low, high) or value)
+        end
+        item.Let = function(value)
+            hub:SetLook(id, value)
+        end
+        item:On(function(value)
+            if not item.Held then
+                hub:SetLook(id, value)
+            end
         end)
+    end
+    scale("Menu Size", "Size", 60, 150, "Makes the whole menu smaller or bigger. Let go to see it.")
+    scale("Text Size", "Text", 70, 160, "Makes only the text smaller or bigger. Let go to see it.")
     style
         :Toggle("Animations", { Default = look.Motion, Id = "Emberpine.Motion", Save = false, Tip = "Small slides and fades." })
         :On(function(on)
@@ -449,7 +464,7 @@ function Settings.Build(hub)
     end
 
     hub:Listen("look", hub.Scope, function()
-        for _, name in { "Theme", "Accent", "Visibility", "Size", "Motion", "Key", "List", "Messages", "Tips" } do
+        for _, name in { "Theme", "Accent", "Visibility", "Size", "Text", "Motion", "Key", "List", "Messages", "Tips" } do
             local item, value = hub.Items["Emberpine." .. name], hub.Look[name]
             if name == "Accent" then
                 value = accent(hub.Look)
@@ -457,7 +472,7 @@ function Settings.Build(hub)
             if name == "Theme" and not table.find(item.Values, value) then
                 item:SetValues(Theme.Order)
             end
-            if item.Value ~= value and item:Assign(value) then
+            if not item.Held and item.Value ~= value and item:Assign(value) then
                 if not hub.Started then
                     item.Default = item:Saved()
                 end

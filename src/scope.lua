@@ -32,13 +32,13 @@ local base = {
     TextLabel = {
         BorderSizePixel = 0,
         BackgroundTransparency = 1,
-        TextSize = 17,
+        TextSize = 19,
         TextXAlignment = Enum.TextXAlignment.Left,
     },
-    TextButton = { BorderSizePixel = 0, AutoButtonColor = false, TextSize = 17, Text = "" },
+    TextButton = { BorderSizePixel = 0, AutoButtonColor = false, TextSize = 19, Text = "" },
     TextBox = {
         BorderSizePixel = 0,
-        TextSize = 17,
+        TextSize = 19,
         Text = "",
         ClearTextOnFocus = false,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -176,6 +176,9 @@ function Scope:Make(class, props, parent)
         elseif property ~= "Fade" and property ~= "Bold" then
             plain[property] = value
         end
+    end
+    if text then
+        plain.TextSize = Fit.Size(plain.TextSize or base[class].TextSize)
     end
     Safe.Fill(object, plain)
     object.Parent = parent

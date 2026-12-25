@@ -11,6 +11,7 @@ local Lamp = use("lamp")
 local Util = use("util")
 local Safe = use("safe")
 local Menus = use("menus")
+local Fit = use("fit")
 
 local Window = {}
 Window.__index = Window
@@ -56,6 +57,9 @@ function Window.new(hub)
     hub:Listen("look", hub.Scope, function()
         self:Fit()
     end)
+    hub:Listen("text", hub.Scope, function()
+        self:Update()
+    end)
     for _, name in { "content", "ready" } do
         hub:Listen(name, hub.Scope, function()
             self:Grow()
@@ -80,14 +84,21 @@ function Window:Update()
         return
     end
     local mode = (Screen.Phone and "p" or "d") .. (Screen.Touch and "t" or "m")
-    if self.Frame and self.Mode ~= mode then
+    local size = Fit.Text
+    if self.Frame and (self.Mode ~= mode or self.Size ~= size) then
+        self.Back = self.Mode == mode and self:Keep() or nil
         self.Scope:Sweep()
         self.Frame, self.Pages, self.Results, self.Now = nil, {}, nil, nil
-        self.Query = ""
+        self.Query, self.Dragging = "", false
     end
-    self.Mode = mode
+    self.Mode, self.Size = mode, size
     if hub.Open and not self.Frame then
         self:Draw()
+        local back = self.Back
+        self.Back = nil
+        if back then
+            back()
+        end
     end
     if self.Frame then
         self.Frame.Visible = hub.Open
@@ -98,6 +109,47 @@ function Window:Update()
         end
         self:Fit()
         self:Foot()
+    end
+end
+
+function Window:Keep()
+    local query, page = self.Query, self.Now
+    local view = page and self.Pages[page]
+    local function sizes(frame)
+        return Safe.Read(frame, "CanvasPosition", Vector2.zero).Y, Safe.Read(frame, "AbsoluteCanvasSize", Vector2.zero).Y
+    end
+    local spot, long = 0, 0
+    if view then
+        spot, long = sizes(view.Frame)
+        long -= view.Frame.AbsoluteSize.Y
+    end
+    return function()
+        if query ~= "" then
+            self.Find.Text = query
+            self:Search(query)
+            return
+        end
+        view = self.Now == page and page and self.Pages[page]
+        if not view or spot <= 0 or long <= 0 then
+            return
+        end
+        local frame = view.Frame
+        view.Scope:Add(task.spawn(function()
+            local last, calm = nil, 0
+            for _ = 1, 30 do
+                task.wait()
+                local _, now = sizes(frame)
+                local most = now - frame.AbsoluteSize.Y
+                calm = most == last and calm + 1 or 0
+                last = most
+                if most > 0 then
+                    Safe.Put(frame, "CanvasPosition", Vector2.new(0, math.clamp(spot / long, 0, 1) * most))
+                    if calm >= 5 then
+                        return
+                    end
+                end
+            end
+        end))
     end
 end
 
@@ -118,7 +170,7 @@ function Window:Draw()
     Surface.Scale(hub, scope, frame)
     scope:Make("TextButton", { BackgroundTransparency = 1, Modal = true, Size = UDim2.fromOffset(1, 1) }, frame)
 
-    self.Head = scope:Make("Frame", { Active = true, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 52) }, frame)
+    self.Head = scope:Make("Frame", { Active = true, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, Fit.Row(52)) }, frame)
     scope:Make("Frame", {
         AnchorPoint = Vector2.new(0, 0.5),
         Corner = 2,
@@ -130,9 +182,9 @@ function Window:Draw()
         Bold = true,
         Paint = { TextColor3 = "text" },
         Position = UDim2.fromOffset(30, 0),
-        Size = UDim2.new(0, 130, 1, 0),
+        Size = UDim2.new(0, Fit.Wide(118), 1, 0),
         Text = hub.Title,
-        TextSize = 19,
+        TextSize = 21,
         TextTruncate = cut,
     }, self.Head)
     hub:Listen("title", scope, function()
@@ -143,7 +195,7 @@ function Window:Draw()
     end)
 
     local touch = Controls.Big()
-    local size = touch and 40 or 32
+    local size = Fit.Row(touch and 40 or 32)
     self.Bar =
         scope:Make("Frame", { AnchorPoint = Vector2.new(1, 0), BackgroundTransparency = 1, Position = UDim2.fromScale(1, 0) }, self.Head)
     self.Find = scope:Make("TextBox", {
@@ -182,7 +234,7 @@ function Window:Draw()
         Paint = { TextColor3 = "text" },
         Position = UDim2.new(1, -50, 0.5, 0),
         RichText = true,
-        Size = UDim2.fromOffset(150, size),
+        Size = UDim2.fromOffset(Fit.Wide(150), size),
         TextTruncate = cut,
         TextXAlignment = Enum.TextXAlignment.Right,
     }, self.Bar)
@@ -233,7 +285,7 @@ function Window:Draw()
         hub:Toggle(false)
     end)
 
-    self.Side = scope:Make("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 52) }, frame)
+    self.Side = scope:Make("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, Fit.Row(52)) }, frame)
     self.Split = scope:Make("Frame", { Paint = { BackgroundColor3 = "line" } }, frame)
     self.Upper = scope:Make("ScrollingFrame", {
         AutomaticCanvasSize = tall,
@@ -365,7 +417,7 @@ end
 
 function Window:Fit()
     local hub, frame = self.Hub, self.Frame
-    if not frame or self.Dragging then
+    if not frame or self.Dragging or self.Size ~= Fit.Text then
         return
     end
     local area, factor = Surface.Area(hub), Surface.Factor(hub)
@@ -391,9 +443,10 @@ end
 
 function Window:Arrange()
     local width = self.Frame.Size.X.Offset
-    local small = Screen.Phone or width < 600
-    local rail = small and 58 or 164
-    local foot = Controls.Big() and 48 or 42
+    local full = math.max(Fit.Wide(150), 74 + Fit.Wide(86))
+    local small = Screen.Phone or width < 600 or width - full < Fit.Wide(250)
+    local rail = small and 58 or full
+    local head, foot = Fit.Row(52), Fit.Row(Controls.Big() and 48 or 42)
     if self.Hub.Options.Bar == false then
         foot = 0
     end
@@ -403,20 +456,20 @@ function Window:Arrange()
     end
     self.Brand.Visible = not small
     self.Bar.Size = UDim2.new(1, -rail, 1, 0)
-    local chip = width - rail > 470
+    local chip = width - rail > Fit.Wide(430)
     self.Chip.Visible = chip and self.Hub.Options.Configs ~= false
-    self.Find.Size = UDim2.new(1, chip and -226 or -72, 0, Controls.Big() and 40 or 32)
-    self.Side.Size = UDim2.new(0, rail, 1, -52 - foot)
-    self.Split.Position, self.Split.Size = UDim2.fromOffset(rail, 52), UDim2.new(0, 1, 1, -52 - foot)
-    self.Body.Position, self.Body.Size = UDim2.fromOffset(rail + 1, 52), UDim2.new(1, -rail - 1, 1, -52 - foot)
+    self.Find.Size = UDim2.new(1, chip and -76 - Fit.Wide(150) or -72, 0, Fit.Row(Controls.Big() and 40 or 32))
+    self.Side.Size = UDim2.new(0, rail, 1, -head - foot)
+    self.Split.Position, self.Split.Size = UDim2.fromOffset(rail, head), UDim2.new(0, 1, 1, -head - foot)
+    self.Body.Position, self.Body.Size = UDim2.fromOffset(rail + 1, head), UDim2.new(1, -rail - 1, 1, -head - foot)
     self.Base.Visible = foot > 0
     self.Base.Size = UDim2.new(1, 0, 0, foot)
     self.Lead.Visible = not small or self.Hub.Paused
-    self.Lead.Size = UDim2.new(0, small and 56 or 140, 1, 0)
+    self.Lead.Size = UDim2.new(0, small and Fit.Wide(56) or rail - 12, 1, 0)
     self:Status()
-    local start = small and (self.Hub.Paused and 80 or 12) or rail + 12
+    local start = small and (self.Hub.Paused and 24 + Fit.Wide(56) or 12) or rail + 12
     self.Strip.Position, self.Strip.Size = UDim2.fromOffset(start, 1), UDim2.new(1, -start - 26, 1, -1)
-    local single = width - rail < 470
+    local single = width - rail < Fit.Wide(430)
     if self.Single ~= single then
         self.Single = single
         for _, page in self.Pages do
@@ -450,7 +503,7 @@ function Window:Rail()
     self.RailScope = scope
     self.Buttons = {}
     local hub = self.Hub
-    local height = Controls.Big() and 44 or 36
+    local height = Fit.Row(Controls.Big() and 44 or 36)
     local low = 0
     for index, tab in hub.Tabs do
         if tab.Hidden then
@@ -491,9 +544,9 @@ function Window:Rail()
             Bold = true,
             Paint = { TextColor3 = "lamp" },
             Position = UDim2.new(1, self.Small and -3 or -10, 0, self.Small and -2 or 0),
-            Size = self.Small and UDim2.fromOffset(20, 18) or UDim2.new(0, 34, 1, 0),
+            Size = self.Small and UDim2.fromOffset(20, Fit.Row(18)) or UDim2.new(0, 34, 1, 0),
             Text = "",
-            TextSize = self.Small and 15 or 17,
+            TextSize = self.Small and 16 or 19,
             TextXAlignment = Enum.TextXAlignment.Right,
         }, button)
         scope:Connect(button.Activated, function()
@@ -548,7 +601,7 @@ function Window:Select(tab)
     end
     local owner = tab.Parent or tab
     owner.Current = tab.Parent and tab or owner.Current
-    self.Tab, self.Guess = owner, false
+    self.Tab, self.Guess, self.Back = owner, false, nil
     if self.Query ~= "" then
         self.Query = ""
         if self.Find then
@@ -605,7 +658,7 @@ function Window:Tabs(tab)
     end
     local scope = Scope.new(self.Scope)
     self.PageScope, self.Names = scope, {}
-    local high = Controls.Big() and 38 or 30
+    local high = Fit.Row(Controls.Big() and 38 or 30)
     self.Offset = high + 8
     local strip = scope:Make("ScrollingFrame", {
         AutomaticCanvasSize = Enum.AutomaticSize.X,
@@ -638,6 +691,43 @@ function Window:Tabs(tab)
     self:Counts()
 end
 
+local function redraw(scope, frame)
+    local stamp, busy = 0, false
+    local function spot()
+        return Safe.Read(frame, "CanvasPosition", Vector2.zero).Y
+    end
+    local function nudge()
+        stamp += 1
+        if busy then
+            return
+        end
+        busy = true
+        scope:Add(task.spawn(function()
+            local seen
+            repeat
+                seen = stamp
+                task.wait(0.05)
+            until seen == stamp
+            busy = false
+            scope.Held[coroutine.running()] = nil
+            local room = Safe.Read(frame, "AbsoluteCanvasSize", Vector2.zero).Y - frame.AbsoluteSize.Y
+            local at = spot()
+            local step = at + 1 <= room and 1 or -1
+            if room < 1 or at + step < 0 or not frame.Visible then
+                return
+            end
+            Safe.Put(frame, "CanvasPosition", Vector2.new(0, at + step))
+            task.wait()
+            if math.abs(spot() - at - step) < 0.5 then
+                Safe.Put(frame, "CanvasPosition", Vector2.new(0, at))
+            end
+        end))
+    end
+    for _, name in { "AbsoluteCanvasSize", "AbsoluteSize", "Visible" } do
+        Safe.Changed(scope, frame, name, nudge)
+    end
+end
+
 function Window:Page()
     local scope = Scope.new(self.Scope)
     local frame = scope:Make("ScrollingFrame", {
@@ -649,6 +739,7 @@ function Window:Page()
         VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
     }, self.Body)
     scope:Make("UIListLayout", { Padding = UDim.new(0, 12) }, frame)
+    redraw(scope, frame)
     return { Scope = scope, Frame = frame, Pairs = {}, Done = {}, Views = {}, Count = 0, Rows = {} }
 end
 
@@ -725,8 +816,8 @@ function Window:Card(view, section, parent, order)
             LayoutOrder = 1,
             Pad = { 8, 34, 5, 14 },
             Paint = { TextColor3 = "text" },
-            Size = UDim2.new(1, 0, 0, 36),
-            TextSize = 18,
+            Size = UDim2.new(1, 0, 0, Fit.Row(36)),
+            TextSize = 20,
             TextWrapped = true,
             TextXAlignment = Enum.TextXAlignment.Left,
         }, frame)
@@ -834,6 +925,9 @@ local function score(item, text)
 end
 
 function Window:Search(text, again)
+    if not self.Frame then
+        return
+    end
     text = text:lower():gsub("^%s+", ""):gsub("%s+$", "")
     if text == self.Query and not again then
         return
@@ -900,9 +994,10 @@ function Window:Search(text, again)
     if close then
         local near = #hits > 0
         view.Scope:Make("TextLabel", {
+            AutomaticSize = tall,
             LayoutOrder = near and 0 or 2,
             Paint = { TextColor3 = "dim" },
-            Size = UDim2.new(1, 0, 0, near and 40 or 90),
+            Size = UDim2.new(1, 0, 0, Fit.Row(near and 36 or 86)),
             Text = near and "Nothing has that name. These are close:" or "No setting matches that. Try a shorter word.",
             TextWrapped = true,
             TextXAlignment = middle,
@@ -968,7 +1063,7 @@ function Window:Foot()
                 Pad = { 0, 10, 0, 20 },
                 Paint = { BackgroundColor3 = "surf", TextColor3 = "text" },
                 RichText = true,
-                Size = UDim2.fromOffset(0, Controls.Big() and 38 or 30),
+                Size = UDim2.fromOffset(0, Fit.Row(Controls.Big() and 38 or 30)),
             }, self.Strip)
             job.Lamp = Lamp.new(scope, {
                 AnchorPoint = Vector2.new(0, 0.5),

@@ -8,6 +8,7 @@ local Util = use("util")
 local Theme = use("theme")
 local Safe = use("safe")
 local Menus = use("menus")
+local Fit = use("fit")
 
 local Dock = {}
 Dock.__index = Dock
@@ -21,13 +22,15 @@ function Dock.new(hub)
             self:Update()
         end)
     end
-    Screen.Watch(hub.Scope, function()
+    local function again()
         if self.Frame then
             self.Scope:Sweep()
-            self.Frame, self.Rows = nil, {}
+            self.Frame, self.Rows, self.Dragging = nil, {}, false
         end
         self:Update()
-    end)
+    end
+    Screen.Watch(hub.Scope, again)
+    hub:Listen("text", hub.Scope, again)
     return self
 end
 
@@ -42,7 +45,7 @@ function Dock:Draw()
         Corner = 8,
         Name = "List",
         Paint = { BackgroundColor3 = "bg" },
-        Size = UDim2.fromOffset(touch and 170 or 220, 0),
+        Size = UDim2.fromOffset(Fit.Wide(touch and 160 or 200), 0),
         ZIndex = 8,
     })
     self.Frame = frame
@@ -55,7 +58,7 @@ function Dock:Draw()
         LayoutOrder = -5000,
         Pad = { 0, 12, 0, 16 },
         Paint = { TextColor3 = "text" },
-        Size = UDim2.new(1, 0, 0, touch and 42 or 34),
+        Size = UDim2.new(1, 0, 0, Fit.Row(touch and 42 or 34)),
         Text = hub.Title,
         TextTruncate = Enum.TextTruncate.AtEnd,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -119,6 +122,13 @@ function Dock:Place()
         return
     end
     local area, size = Surface.Area(hub), frame.AbsoluteSize
+    local scale = Fit.Scales[frame]
+    local now = Safe.Read(scale, "Scale", 1)
+    local fits = math.min(Surface.Factor(hub), (area.Y - 12) * now / math.max(size.Y, 1))
+    if math.abs(fits - now) > 0.005 then
+        Safe.Put(scale, "Scale", fits)
+        size = size * (fits / now)
+    end
     local place = hub.Look.Dock or {}
     local x, y = Surface.Clamp(hub, tonumber(place.X) or area.X, tonumber(place.Y) or (area.Y - size.Y) / 2, size.X, size.Y)
     if x < 420 and y < 260 and not hub.Look.Dock then
@@ -151,8 +161,8 @@ function Dock:Row(item, pinned)
         Pad = { 4, pinned and 50 or 10, 6, 16 },
         Paint = { TextColor3 = "text" },
         RichText = true,
-        Size = UDim2.new(1, 0, 0, pinned and Screen.Touch and 46 or 30),
-        TextSize = 16,
+        Size = UDim2.new(1, 0, 0, Fit.Row(pinned and Screen.Touch and 46 or 32)),
+        TextSize = 18,
         TextWrapped = true,
         TextXAlignment = Enum.TextXAlignment.Left,
     }, self.Frame)
@@ -246,7 +256,8 @@ function Dock:Update()
         row.Label.Text = Util.Escape(item.Text)
             .. (
                 note
-                    and ('\n<font size="15" color="%s">%s</font>'):format(
+                    and ('\n<font size="%d" color="%s">%s</font>'):format(
+                        Fit.Size(17),
                         Theme.Hex(item.State == "problem" and "bad" or "dim"),
                         Util.Escape(note)
                     )

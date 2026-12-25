@@ -11,6 +11,7 @@ local Safe = use("safe")
 local Level = use("level")
 local Guard = use("guard")
 local Rowmenu = use("rowmenu")
+local Fit = use("fit")
 
 local Controls = {}
 
@@ -24,7 +25,7 @@ local function big()
 end
 
 function Controls.Height()
-    return big() and 44 or 34
+    return Fit.Row(big() and 44 or 34)
 end
 
 local function describe(item)
@@ -32,7 +33,7 @@ local function describe(item)
     local note, role = item.Status, "dim"
     local risk = item.Options.Risk
     if risk then
-        text ..= ('  <font size="15" color="%s">Risky</font>'):format(Theme.Hex("bad"))
+        text ..= ('  <font size="%d" color="%s">Risky</font>'):format(Fit.Size(17), Theme.Hex("bad"))
         if not note and Screen.Touch and type(risk) == "string" then
             note = risk
         end
@@ -45,7 +46,7 @@ local function describe(item)
         note, role = "! " .. (note or "Needs you"), "bad"
     end
     if note and note ~= "" then
-        text ..= ('\n<font size="%d" color="%s">%s</font>'):format(item.Main and 17 or 15, Theme.Hex(role), Util.Escape(note))
+        text ..= ('\n<font size="%d" color="%s">%s</font>'):format(Fit.Size(item.Main and 19 or 17), Theme.Hex(role), Util.Escape(note))
     end
     return text
 end
@@ -59,7 +60,7 @@ local function row(scope, item, parent, order, room, class)
         Paint = { BackgroundColor3 = "raise" },
         Size = UDim2.new(1, 0, 0, height),
     })
-    local gap = (height - 26) // 2
+    local gap = math.max(0, (height - Fit.Wide(29)) // 2)
     local label = scope:Make("TextLabel", {
         AutomaticSize = tall,
         Pad = { gap, 0, gap, item.Owner and 26 or 14 },
@@ -191,8 +192,8 @@ local function keyButton(scope, hub, item, parent, offset, small)
         Pad = { 0, 8, 0, 8 },
         Paint = { BackgroundColor3 = "bg", TextColor3 = small and "dim" or "text" },
         Position = UDim2.new(1, -offset, 0.5, 0),
-        Size = UDim2.fromOffset(28, big() and 32 or small and 20 or 24),
-        TextSize = small and 15 or 17,
+        Size = UDim2.fromOffset(28, Fit.Row(big() and 32 or small and 22 or 26)),
+        TextSize = small and 16 or 19,
         TextXAlignment = top,
     }, parent)
     scope:Connect(button.Activated, function()
@@ -236,7 +237,7 @@ local function chips(scope, hub, item, frame, offset)
                 scope.Chip = keyButton(inner, hub, key, frame, offset, true)
             end
         end
-        return inner and math.max(key.Mode == "Hold" and 104 or 66, #caption(key) * 8 + 16) or 0
+        return inner and math.max(Fit.Wide(key.Mode == "Hold" and 104 or 66), #caption(key) * Fit.Wide(8) + 16) or 0
     end
 end
 
@@ -253,9 +254,9 @@ function build.toggle(scope, item, parent, order, hub)
     local room = UDim.new(0, width + 24)
     local frame, label = row(scope, item, parent, order, room, "TextButton")
     if main then
-        Safe.Put(label, "TextSize", 21)
+        Safe.Put(label, "TextSize", Fit.Size(21))
         Scope.Face(label, true)
-        label.Size = UDim2.new(1, -room.Offset, 0, 62)
+        label.Size = UDim2.new(1, -room.Offset, 0, Fit.Row(62))
     end
     local lamp = Lamp.new(scope, {
         Corner = 2,
@@ -311,7 +312,8 @@ end
 
 function build.slider(scope, item, parent, order, hub)
     local options = item.Options
-    local frame, label = row(scope, item, parent, order, UDim.new(0, 90))
+    local side = Fit.Wide(90)
+    local frame, label = row(scope, item, parent, order, UDim.new(0, side))
     local bar = big() and 32 or 18
     local grip = scope:Make("TextButton", {
         BackgroundTransparency = 1,
@@ -322,14 +324,14 @@ function build.slider(scope, item, parent, order, hub)
     local head =
         scope:Make("Frame", { AutomaticSize = tall, BackgroundTransparency = 1, LayoutOrder = 1, Size = UDim2.fromScale(1, 0) }, frame)
     label.Parent = head
-    label.Size = UDim2.new(1, -104, 0, 28)
+    label.Size = UDim2.new(1, -side - 14, 0, Fit.Row(30))
     local box = scope:Make("TextBox", {
         AnchorPoint = Vector2.new(1, 0),
         BackgroundTransparency = 1,
         Bold = true,
         Paint = { TextColor3 = "text" },
         Position = UDim2.new(1, -14, 0, 3),
-        Size = UDim2.fromOffset(90, 24),
+        Size = UDim2.fromOffset(side, Fit.Row(26)),
         TextXAlignment = right,
     }, head)
     local track = scope:Make("Frame", {
@@ -365,11 +367,16 @@ function build.slider(scope, item, parent, order, hub)
             if page then
                 Safe.Put(page, "ScrollingEnabled", false)
             end
+            item.Held = true
             move(input)
             return true
         end,
         Move = move,
         Stop = function()
+            item.Held = nil
+            if item.Let then
+                item.Let(item.Value)
+            end
             if page then
                 Safe.Put(page, "ScrollingEnabled", true)
             end
@@ -408,19 +415,19 @@ local function field(scope, frame, width, props)
     props.AnchorPoint = Vector2.new(1, 0.5)
     props.Corner = 6
     props.Position = UDim2.new(1, -14, 0.5, 0)
-    props.Size = UDim2.new(width.Scale, width.Offset, 0, big() and 36 or 26)
+    props.Size = UDim2.new(width.Scale, width.Offset, 0, Fit.Row(big() and 36 or 28))
     props.Paint = props.Paint or { BackgroundColor3 = "bg", TextColor3 = "text" }
     return props
 end
 
 local function options(scope, hub, item, anchor)
-    local line = big() and 42 or 30
+    local line = Fit.Row(big() and 42 or 32)
     local values = item.Values
     local people = item.Options.Players
     local searchable = #values > 8
     local extra = searchable and line + 6 or 0
     local step = line * Surface.Factor(hub)
-    local width = math.max(anchor.AbsoluteSize.X / Surface.Factor(hub), 190)
+    local width = math.max(anchor.AbsoluteSize.X / Surface.Factor(hub), Fit.Wide(165))
     Popup.Open(hub, anchor, width, math.min(math.max(#values, 1), 8) * line + 10 + extra, function(pop, frame, height)
         local shown = values
         local list = pop:Make("ScrollingFrame", {
@@ -606,13 +613,13 @@ end
 local function choice(outer, item, parent, order)
     local scope = Scope.new(outer)
     scope.Hub = outer.Hub
-    local letters = 0
+    local letters, room = 0, 16 / Fit.Wide(1000) * 1150
     for _, value in item.Values do
         letters += #value
     end
-    local wide = letters > 16 or #item.Values > 3
+    local wide = letters > room or #item.Values > 3
     local frame, label = row(scope, item, parent, order, wide and UDim.new() or UDim.new(0.52, 14))
-    local high = big() and 38 or 28
+    local high = Fit.Row(big() and 38 or 30)
     if wide then
         scope:Make("UIListLayout", { HorizontalAlignment = Enum.HorizontalAlignment.Center }, frame)
         scope:Make("UIPadding", { PaddingBottom = UDim.new(0, 6) }, frame)
@@ -716,7 +723,7 @@ local function box(scope, item, parent, order, width, read, write, align)
 end
 
 function build.number(scope, item, parent, order)
-    box(scope, item, parent, order, UDim.new(0, 118), function()
+    box(scope, item, parent, order, UDim.new(0, Fit.Wide(103)), function()
         return Util.Commas(item.Value)
     end, function(text)
         local typed = text:lower():gsub("[,%s]", "")
@@ -737,7 +744,7 @@ function build.text(scope, item, parent, order)
 end
 
 function build.key(scope, item, parent, order, hub)
-    local frame, label = row(scope, item, parent, order, UDim.new(0, 118))
+    local frame, label = row(scope, item, parent, order, UDim.new(0, Fit.Wide(103)))
     keyButton(scope, hub, item, frame, 14)
     watch(scope, item, function()
         basic(frame, label, item)
@@ -745,7 +752,7 @@ function build.key(scope, item, parent, order, hub)
 end
 
 function build.button(scope, item, parent, order, hub)
-    local height = big() and 44 or 32
+    local height = Fit.Row(big() and 44 or 34)
     local danger = item.Options.Style == "danger" or item.Options.Confirm or item.Options.Risk
     local frame = scope:Make("Frame", {
         AutomaticSize = tall,
@@ -846,7 +853,7 @@ end
 
 local function palette(hub, item, anchor)
     local withAlpha = item.Alpha ~= nil
-    Popup.Open(hub, anchor, 230, 232 + (withAlpha and 24 or 0), function(pop, frame)
+    Popup.Open(hub, anchor, 230, 202 + Fit.Row(30) + (withAlpha and 24 or 0), function(pop, frame)
         local h, s, v = item.Value:ToHSV()
         local square = pop:Make("TextButton", {
             BackgroundColor3 = Color3.fromHSV(h, 1, 1),
@@ -893,8 +900,8 @@ local function palette(hub, item, anchor)
         local hex = pop:Make("TextBox", {
             Corner = 5,
             Paint = { BackgroundColor3 = "bg", TextColor3 = "text" },
-            Position = UDim2.new(0, 10, 1, -40),
-            Size = UDim2.new(1, -20, 0, 30),
+            Position = UDim2.new(0, 10, 1, -10 - Fit.Row(30)),
+            Size = UDim2.new(1, -20, 0, Fit.Row(30)),
             TextXAlignment = top,
         }, frame)
         local function draw()

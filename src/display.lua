@@ -5,6 +5,7 @@ local Screen = use("screen")
 local Util = use("util")
 local Icons = use("icons")
 local Surface = use("surface")
+local Fit = use("fit")
 local Safe = use("safe")
 
 local build = {}
@@ -88,7 +89,7 @@ function build.code(scope, item, parent, order, hub)
         Paint = { BackgroundColor3 = "bg", TextColor3 = "text" },
         Size = UDim2.fromScale(1, 0),
         RichText = true,
-        TextSize = 14,
+        TextSize = 16,
         TextWrapped = true,
         TextXAlignment = Enum.TextXAlignment.Left,
     }, frame)
@@ -113,14 +114,14 @@ function build.divider(scope, item, parent, order)
         Paint = { TextColor3 = "dim" },
         Position = UDim2.fromOffset(14, 0),
         Size = UDim2.new(1, -28, 1, 0),
-        TextSize = 15,
+        TextSize = 17,
         TextTruncate = cut,
     }, frame)
     local mark = scope:Make("Frame", { Paint = { BackgroundColor3 = "line" }, Size = UDim2.new(1, -28, 0, 1) }, frame)
     watch(scope, item, function()
         local named = item.Text ~= ""
         frame.Visible = item:Visible()
-        frame.Size = UDim2.new(1, 0, 0, named and 24 or 11)
+        frame.Size = UDim2.new(1, 0, 0, named and Fit.Row(24) or 11)
         label.Visible, label.Text = named, item.Text
         mark.Position = UDim2.new(0, 14, 1, named and -2 or -6)
     end)
@@ -130,15 +131,16 @@ function build.progress(scope, item, parent, order, hub)
     local frame = block(scope, parent, order, { Pad = { 5, 14, 9, 14 } })
     scope:Make("UIListLayout", { Padding = UDim.new(0, 5) }, frame)
     local head = scope:Make("Frame", { AutomaticSize = tall, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 0) }, frame)
-    local label = words(scope, head, { Size = UDim2.new(1, -100, 0, 0) })
+    local label = words(scope, head, { Size = UDim2.new(1, -Fit.Wide(96) - 4, 0, 0) })
     local value = scope:Make("TextLabel", {
         AnchorPoint = Vector2.new(1, 0),
         Bold = true,
         Paint = { TextColor3 = "text" },
         Position = UDim2.fromScale(1, 0),
-        Size = UDim2.fromOffset(96, 17),
+        Size = UDim2.fromOffset(Fit.Wide(96), Fit.Wide(29)),
         TextTruncate = cut,
         TextXAlignment = right,
+        TextYAlignment = Enum.TextYAlignment.Top,
     }, head)
     local track =
         scope:Make("Frame", { Corner = 4, LayoutOrder = 2, Paint = { BackgroundColor3 = "bg" }, Size = UDim2.new(1, 0, 0, 8) }, frame)
@@ -159,14 +161,14 @@ function build.graph(scope, item, parent, order, hub)
     local height = item.Options.Height or 84
     local frame = block(scope, parent, order, { Pad = { 5, 14, 8, 14 } })
     scope:Make("UIListLayout", { Padding = UDim.new(0, 4) }, frame)
-    local head = scope:Make("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26) }, frame)
-    local label = scope:Make("TextLabel", { Paint = { TextColor3 = "text" }, Size = UDim2.new(1, -110, 1, 0), TextTruncate = cut }, head)
+    local head = scope:Make("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, Fit.Row(28)) }, frame)
+    local label = scope:Make("TextLabel", { Paint = { TextColor3 = "text" }, Size = UDim2.new(1, -Fit.Wide(106) - 4, 1, 0), TextTruncate = cut }, head)
     local value = scope:Make("TextLabel", {
         AnchorPoint = Vector2.new(1, 0),
         Bold = true,
         Paint = { TextColor3 = "lamp" },
         Position = UDim2.fromScale(1, 0),
-        Size = UDim2.new(0, 106, 1, 0),
+        Size = UDim2.new(0, Fit.Wide(106), 1, 0),
         TextTruncate = cut,
         TextXAlignment = right,
     }, head)
@@ -177,12 +179,12 @@ function build.graph(scope, item, parent, order, hub)
     )
     local high = scope:Make(
         "TextLabel",
-        { Paint = { TextColor3 = "dim" }, Position = UDim2.fromOffset(7, 2), Size = UDim2.new(1, -14, 0, 18), TextSize = 14 },
+        { Paint = { TextColor3 = "dim" }, Position = UDim2.fromOffset(7, 2), Size = UDim2.new(1, -14, 0, Fit.Row(20)), TextSize = 16 },
         plot
     )
     local low = scope:Make(
         "TextLabel",
-        { Paint = { TextColor3 = "dim" }, Position = UDim2.new(0, 7, 1, -20), Size = UDim2.new(1, -14, 0, 18), TextSize = 14 },
+        { Paint = { TextColor3 = "dim" }, Position = UDim2.new(0, 7, 1, -2 - Fit.Row(20)), Size = UDim2.new(1, -14, 0, Fit.Row(20)), TextSize = 16 },
         plot
     )
     local lines = {}
@@ -235,7 +237,7 @@ function build.stats(scope, item, parent, order)
     local names = item.Options.Names
     local function cell()
         local columns = math.min(#names, item.Place.Side ~= "top" and 3 or Screen.Size.X < 620 and 2 or 4)
-        return UDim2.new(1 / columns, 0, 0, 44)
+        return UDim2.new(1 / columns, 0, 0, Fit.Wide(48))
     end
     local frame = block(scope, parent, order, { Pad = { 2, 14, 6, 14 } })
     local grid = scope:Make("UIGridLayout", {
@@ -251,15 +253,15 @@ function build.stats(scope, item, parent, order)
         local cell = scope:Make("Frame", { BackgroundTransparency = 1, LayoutOrder = index }, frame)
         scope:Make(
             "TextLabel",
-            { Paint = { TextColor3 = "dim" }, Size = UDim2.new(1, -6, 0, 20), Text = name, TextSize = 16, TextTruncate = cut },
+            { Paint = { TextColor3 = "dim" }, Size = UDim2.new(1, -6, 0, Fit.Wide(22)), Text = name, TextSize = 18, TextTruncate = cut },
             cell
         )
         cells[name] = scope:Make("TextLabel", {
             Bold = true,
             Paint = { TextColor3 = "text" },
-            Position = UDim2.fromOffset(0, 18),
-            Size = UDim2.new(1, -6, 0, 24),
-            TextSize = 19,
+            Position = UDim2.fromOffset(0, Fit.Wide(20)),
+            Size = UDim2.new(1, -6, 0, Fit.Wide(27)),
+            TextSize = 21,
             TextTruncate = cut,
         }, cell)
     end
@@ -293,10 +295,10 @@ function build.table(scope, item, parent, order)
         end
         return { Frame = holder, Cells = cells, Paints = table.move(scope.Painted, #scope.Painted - count + 1, #scope.Painted, 1, {}) }
     end
-    local head = line(2, 26)
+    local head = line(2, Fit.Row(26))
     for column, name in columns do
         head.Cells[column].Text = name
-        Safe.Put(head.Cells[column], "TextSize", 16)
+        Safe.Put(head.Cells[column], "TextSize", Fit.Size(18))
         scope:Repaint(head.Paints[column], "TextColor3", "dim")
     end
     scope:Make("Frame", { LayoutOrder = 3, Paint = { BackgroundColor3 = "line" }, Size = UDim2.new(1, 0, 0, 1) }, frame)
@@ -316,7 +318,7 @@ function build.table(scope, item, parent, order)
             end
             local drawn = lines[index]
             if row and not drawn then
-                drawn = line(3 + index, 27)
+                drawn = line(3 + index, Fit.Row(27))
                 lines[index] = drawn
             end
             if drawn then
@@ -364,17 +366,17 @@ function build.list(scope, item, parent, order)
                 drawn = {
                     Frame = scope:Make(
                         "Frame",
-                        { AutomaticSize = tall, BackgroundTransparency = 1, LayoutOrder = index, Size = UDim2.new(1, 0, 0, 26) },
+                        { AutomaticSize = tall, BackgroundTransparency = 1, LayoutOrder = index, Size = UDim2.new(1, 0, 0, Fit.Row(28)) },
                         frame
                     ),
                 }
-                drawn.Text = words(scope, drawn.Frame, { Size = UDim2.new(1, -74, 0, 26) })
+                drawn.Text = words(scope, drawn.Frame, { Size = UDim2.new(1, -Fit.Wide(74), 0, Fit.Row(28)) })
                 drawn.Side = scope:Make("TextLabel", {
                     AnchorPoint = Vector2.new(1, 0),
                     Paint = { TextColor3 = "dim" },
                     Position = UDim2.fromScale(1, 0),
-                    Size = UDim2.fromOffset(70, 26),
-                    TextSize = 16,
+                    Size = UDim2.fromOffset(Fit.Wide(74), Fit.Row(28)),
+                    TextSize = 18,
                     TextTruncate = cut,
                     TextXAlignment = right,
                 }, drawn.Frame)
@@ -520,7 +522,8 @@ end
 
 function build.players(scope, item, parent, order, hub)
     local options = item.Options
-    local line = 40
+    local short, high, wide = Fit.Row(40), Fit.Row(28), Fit.Wide(66)
+    local line = short
     local frame = block(scope, parent, order, { Pad = { 2, 14, 8, 14 } })
     local list = scope:Make("ScrollingFrame", {
         AutomaticCanvasSize = tall,
@@ -529,24 +532,24 @@ function build.players(scope, item, parent, order, hub)
     }, frame)
     scope:Make("UIListLayout", { SortOrder = Enum.SortOrder.Name }, list)
     local none =
-        scope:Make("TextLabel", { Paint = { TextColor3 = "dim" }, Size = UDim2.new(1, 0, 0, 28), Text = "Nobody else is here" }, frame)
+        scope:Make("TextLabel", { Paint = { TextColor3 = "dim" }, Size = UDim2.new(1, 0, 0, high), Text = "Nobody else is here" }, frame)
     local buttons = options.Buttons or options.Pressed and { { "Pick", options.Pressed } } or {}
     local rows = {}
     local function measure()
         local count, many = 0, #buttons
-        local stacked = many * 66 > list.AbsoluteSize.X / Surface.Factor(hub) * 0.6
-        line = stacked and 74 or 40
+        local stacked = many * wide > list.AbsoluteSize.X / Surface.Factor(hub) * 0.6
+        line = stacked and short + high + 6 or short
         for _, row in rows do
             count += 1
             row.Holder.Size = UDim2.new(1, -6, 0, line)
-            row.Label.Size = UDim2.new(1, stacked and -40 or -40 - many * 66, 0, 40)
+            row.Label.Size = UDim2.new(1, stacked and -40 or -40 - many * wide, 0, short)
             for index, button in row.Buttons do
                 if stacked then
-                    button.Position = UDim2.new((index - 1) / many, 36 - 36 * (index - 1) / many, 0, 40)
-                    button.Size = UDim2.new(1 / many, -36 / many - 4, 0, 28)
+                    button.Position = UDim2.new((index - 1) / many, 36 - 36 * (index - 1) / many, 0, short)
+                    button.Size = UDim2.new(1 / many, -36 / many - 4, 0, high)
                 else
-                    button.Position = UDim2.new(1, (index - many - 1) * 66 + 4, 0, 6)
-                    button.Size = UDim2.fromOffset(62, 28)
+                    button.Position = UDim2.new(1, (index - many - 1) * wide + 4, 0, (short - high) // 2)
+                    button.Size = UDim2.fromOffset(wide - 4, high)
                 end
             end
         end
@@ -580,7 +583,7 @@ function build.players(scope, item, parent, order, hub)
             Corner = 14,
             Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=48&h=48"):format(player.UserId),
             Paint = { BackgroundColor3 = "bg" },
-            Position = UDim2.fromOffset(0, 20),
+            Position = UDim2.fromOffset(0, short // 2),
             Size = UDim2.fromOffset(28, 28),
         }, holder)
         local name = row:Make("TextLabel", {
@@ -596,7 +599,7 @@ function build.players(scope, item, parent, order, hub)
                 local mine, theirs = Env.Player.Character, player.Character
                 if mine and theirs and mine.PrimaryPart and theirs.PrimaryPart then
                     local far = math.floor((mine:GetPivot().Position - theirs:GetPivot().Position).Magnitude)
-                    text ..= ('  <font size="15" color="%s">%s studs</font>'):format(Theme.Hex("dim"), Util.Commas(far))
+                    text ..= ('  <font size="%d" color="%s">%s studs</font>'):format(Fit.Size(17), Theme.Hex("dim"), Util.Commas(far))
                 end
             end
             name.Text = text
@@ -607,7 +610,7 @@ function build.players(scope, item, parent, order, hub)
                 Corner = 5,
                 Paint = { BackgroundColor3 = "raise", TextColor3 = "text" },
                 Text = entry[1],
-                TextSize = 16,
+                TextSize = 18,
                 TextTruncate = cut,
                 TextXAlignment = center,
             }, holder)

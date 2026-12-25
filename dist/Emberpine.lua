@@ -11,6 +11,7 @@ end
 
 Modules.attach = function()
     local Scope = use("scope")
+    local Fit = use("fit")
     local Safe = use("safe")
     local Surface = use("surface")
     local Builder = use("builder")
@@ -114,6 +115,13 @@ Modules.attach = function()
         hub:Listen("look", self.Scope, function()
             self:Place()
         end)
+        hub:Listen("text", self.Scope, function()
+            if self.Drawn then
+                self.Drawn:Sweep()
+                self.Drawn, self.Frame = nil, nil
+            end
+            self:Place()
+        end)
         Screen.Watch(self.Scope, function()
             self:Place()
         end)
@@ -166,7 +174,7 @@ Modules.attach = function()
             Corner = 10,
             Pad = { 0, 0, 8, 0 },
             Paint = { BackgroundColor3 = "bg" },
-            Size = UDim2.fromOffset(tonumber(self.Options.Width) or 258, 0),
+            Size = UDim2.fromOffset(tonumber(self.Options.Width) or Fit.Wide(240), 0),
             Visible = false,
             ZIndex = 6,
         })
@@ -181,9 +189,9 @@ Modules.attach = function()
             Bold = true,
             Pad = { 0, 14, 0, 28 },
             Paint = { TextColor3 = "text" },
-            Size = UDim2.new(1, 0, 0, 40),
+            Size = UDim2.new(1, 0, 0, Fit.Row(40)),
             Text = self.Options.Title or hub.Title,
-            TextSize = 18,
+            TextSize = 20,
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, self.Frame)
         scope:Make("Frame", {
@@ -224,7 +232,7 @@ Modules.attach = function()
 
     function Attach:Fit()
         local factor = Surface.Factor(self.Hub)
-        local room = Surface.Area(self.Hub).Y / factor - 64
+        local room = Surface.Area(self.Hub).Y / factor - 24 - Fit.Row(40)
         self.List.Size =
             UDim2.new(1, 0, 0, math.ceil(math.clamp(self.Layout.AbsoluteContentSize.Y / factor, 0, math.max(60, room))))
     end
@@ -302,8 +310,8 @@ Modules.attach = function()
             Corner = 5,
             Pad = { 0, 8, 0, 16 },
             Paint = { BackgroundColor3 = "bg", TextColor3 = "text" },
-            Size = UDim2.fromOffset(20, 22),
-            TextSize = 15,
+            Size = UDim2.fromOffset(20, Fit.Row(22)),
+            TextSize = 17,
             ZIndex = 5,
         })
         self.Bar = scope:Make("Frame", {
@@ -323,11 +331,20 @@ Modules.attach = function()
             local shown = visible(object)
             if shown and clip then
                 local low, room = Surface.Spot(hub, clip)
-                shown = y <= low.Y + room.Y and y - 22 >= low.Y and x >= low.X and x <= low.X + room.X
+                shown = y <= low.Y + room.Y
+                    and y - Fit.Row(22) * Surface.Factor(hub) >= low.Y
+                    and x >= low.X
+                    and x <= low.X + room.X
             end
             self.Label.Visible = shown
             self.Label.Position = UDim2.fromOffset(x, y)
         end
+        hub:Listen("text", scope, function()
+            Safe.Put(self.Label, "TextSize", Fit.Size(17))
+            self.Label.Size = UDim2.fromOffset(20, Fit.Row(22))
+            place()
+        end)
+        hub:Listen("look", scope, place)
         follow(scope, object, place)
         if clip then
             Safe.Changed(scope, clip, "CanvasPosition", place)
@@ -1233,6 +1250,7 @@ Modules.controls = function()
     local Level = use("level")
     local Guard = use("guard")
     local Rowmenu = use("rowmenu")
+    local Fit = use("fit")
 
     local Controls = {}
 
@@ -1246,7 +1264,7 @@ Modules.controls = function()
     end
 
     function Controls.Height()
-        return big() and 44 or 34
+        return Fit.Row(big() and 44 or 34)
     end
 
     local function describe(item)
@@ -1254,7 +1272,7 @@ Modules.controls = function()
         local note, role = item.Status, "dim"
         local risk = item.Options.Risk
         if risk then
-            text ..= ('  <font size="15" color="%s">Risky</font>'):format(Theme.Hex("bad"))
+            text ..= ('  <font size="%d" color="%s">Risky</font>'):format(Fit.Size(17), Theme.Hex("bad"))
             if not note and Screen.Touch and type(risk) == "string" then
                 note = risk
             end
@@ -1268,7 +1286,7 @@ Modules.controls = function()
         end
         if note and note ~= "" then
             text ..= ('\n<font size="%d" color="%s">%s</font>'):format(
-                item.Main and 17 or 15,
+                Fit.Size(item.Main and 19 or 17),
                 Theme.Hex(role),
                 Util.Escape(note)
             )
@@ -1285,7 +1303,7 @@ Modules.controls = function()
             Paint = { BackgroundColor3 = "raise" },
             Size = UDim2.new(1, 0, 0, height),
         })
-        local gap = (height - 26) // 2
+        local gap = math.max(0, (height - Fit.Wide(29)) // 2)
         local label = scope:Make("TextLabel", {
             AutomaticSize = tall,
             Pad = { gap, 0, gap, item.Owner and 26 or 14 },
@@ -1423,8 +1441,8 @@ Modules.controls = function()
             Pad = { 0, 8, 0, 8 },
             Paint = { BackgroundColor3 = "bg", TextColor3 = small and "dim" or "text" },
             Position = UDim2.new(1, -offset, 0.5, 0),
-            Size = UDim2.fromOffset(28, big() and 32 or small and 20 or 24),
-            TextSize = small and 15 or 17,
+            Size = UDim2.fromOffset(28, Fit.Row(big() and 32 or small and 22 or 26)),
+            TextSize = small and 16 or 19,
             TextXAlignment = top,
         }, parent)
         scope:Connect(button.Activated, function()
@@ -1472,7 +1490,7 @@ Modules.controls = function()
                     scope.Chip = keyButton(inner, hub, key, frame, offset, true)
                 end
             end
-            return inner and math.max(key.Mode == "Hold" and 104 or 66, #caption(key) * 8 + 16) or 0
+            return inner and math.max(Fit.Wide(key.Mode == "Hold" and 104 or 66), #caption(key) * Fit.Wide(8) + 16) or 0
         end
     end
 
@@ -1489,9 +1507,9 @@ Modules.controls = function()
         local room = UDim.new(0, width + 24)
         local frame, label = row(scope, item, parent, order, room, "TextButton")
         if main then
-            Safe.Put(label, "TextSize", 21)
+            Safe.Put(label, "TextSize", Fit.Size(21))
             Scope.Face(label, true)
-            label.Size = UDim2.new(1, -room.Offset, 0, 62)
+            label.Size = UDim2.new(1, -room.Offset, 0, Fit.Row(62))
         end
         local lamp = Lamp.new(scope, {
             Corner = 2,
@@ -1548,7 +1566,8 @@ Modules.controls = function()
 
     function build.slider(scope, item, parent, order, hub)
         local options = item.Options
-        local frame, label = row(scope, item, parent, order, UDim.new(0, 90))
+        local side = Fit.Wide(90)
+        local frame, label = row(scope, item, parent, order, UDim.new(0, side))
         local bar = big() and 32 or 18
         local grip = scope:Make("TextButton", {
             BackgroundTransparency = 1,
@@ -1562,14 +1581,14 @@ Modules.controls = function()
             frame
         )
         label.Parent = head
-        label.Size = UDim2.new(1, -104, 0, 28)
+        label.Size = UDim2.new(1, -side - 14, 0, Fit.Row(30))
         local box = scope:Make("TextBox", {
             AnchorPoint = Vector2.new(1, 0),
             BackgroundTransparency = 1,
             Bold = true,
             Paint = { TextColor3 = "text" },
             Position = UDim2.new(1, -14, 0, 3),
-            Size = UDim2.fromOffset(90, 24),
+            Size = UDim2.fromOffset(side, Fit.Row(26)),
             TextXAlignment = right,
         }, head)
         local track = scope:Make("Frame", {
@@ -1609,11 +1628,16 @@ Modules.controls = function()
                 if page then
                     Safe.Put(page, "ScrollingEnabled", false)
                 end
+                item.Held = true
                 move(input)
                 return true
             end,
             Move = move,
             Stop = function()
+                item.Held = nil
+                if item.Let then
+                    item.Let(item.Value)
+                end
                 if page then
                     Safe.Put(page, "ScrollingEnabled", true)
                 end
@@ -1652,19 +1676,19 @@ Modules.controls = function()
         props.AnchorPoint = Vector2.new(1, 0.5)
         props.Corner = 6
         props.Position = UDim2.new(1, -14, 0.5, 0)
-        props.Size = UDim2.new(width.Scale, width.Offset, 0, big() and 36 or 26)
+        props.Size = UDim2.new(width.Scale, width.Offset, 0, Fit.Row(big() and 36 or 28))
         props.Paint = props.Paint or { BackgroundColor3 = "bg", TextColor3 = "text" }
         return props
     end
 
     local function options(scope, hub, item, anchor)
-        local line = big() and 42 or 30
+        local line = Fit.Row(big() and 42 or 32)
         local values = item.Values
         local people = item.Options.Players
         local searchable = #values > 8
         local extra = searchable and line + 6 or 0
         local step = line * Surface.Factor(hub)
-        local width = math.max(anchor.AbsoluteSize.X / Surface.Factor(hub), 190)
+        local width = math.max(anchor.AbsoluteSize.X / Surface.Factor(hub), Fit.Wide(165))
         Popup.Open(
             hub,
             anchor,
@@ -1862,13 +1886,13 @@ Modules.controls = function()
     local function choice(outer, item, parent, order)
         local scope = Scope.new(outer)
         scope.Hub = outer.Hub
-        local letters = 0
+        local letters, room = 0, 16 / Fit.Wide(1000) * 1150
         for _, value in item.Values do
             letters += #value
         end
-        local wide = letters > 16 or #item.Values > 3
+        local wide = letters > room or #item.Values > 3
         local frame, label = row(scope, item, parent, order, wide and UDim.new() or UDim.new(0.52, 14))
-        local high = big() and 38 or 28
+        local high = Fit.Row(big() and 38 or 30)
         if wide then
             scope:Make("UIListLayout", { HorizontalAlignment = Enum.HorizontalAlignment.Center }, frame)
             scope:Make("UIPadding", { PaddingBottom = UDim.new(0, 6) }, frame)
@@ -1972,7 +1996,7 @@ Modules.controls = function()
     end
 
     function build.number(scope, item, parent, order)
-        box(scope, item, parent, order, UDim.new(0, 118), function()
+        box(scope, item, parent, order, UDim.new(0, Fit.Wide(103)), function()
             return Util.Commas(item.Value)
         end, function(text)
             local typed = text:lower():gsub("[,%s]", "")
@@ -1993,7 +2017,7 @@ Modules.controls = function()
     end
 
     function build.key(scope, item, parent, order, hub)
-        local frame, label = row(scope, item, parent, order, UDim.new(0, 118))
+        local frame, label = row(scope, item, parent, order, UDim.new(0, Fit.Wide(103)))
         keyButton(scope, hub, item, frame, 14)
         watch(scope, item, function()
             basic(frame, label, item)
@@ -2001,7 +2025,7 @@ Modules.controls = function()
     end
 
     function build.button(scope, item, parent, order, hub)
-        local height = big() and 44 or 32
+        local height = Fit.Row(big() and 44 or 34)
         local danger = item.Options.Style == "danger" or item.Options.Confirm or item.Options.Risk
         local frame = scope:Make("Frame", {
             AutomaticSize = tall,
@@ -2102,7 +2126,7 @@ Modules.controls = function()
 
     local function palette(hub, item, anchor)
         local withAlpha = item.Alpha ~= nil
-        Popup.Open(hub, anchor, 230, 232 + (withAlpha and 24 or 0), function(pop, frame)
+        Popup.Open(hub, anchor, 230, 202 + Fit.Row(30) + (withAlpha and 24 or 0), function(pop, frame)
             local h, s, v = item.Value:ToHSV()
             local square = pop:Make("TextButton", {
                 BackgroundColor3 = Color3.fromHSV(h, 1, 1),
@@ -2150,8 +2174,8 @@ Modules.controls = function()
             local hex = pop:Make("TextBox", {
                 Corner = 5,
                 Paint = { BackgroundColor3 = "bg", TextColor3 = "text" },
-                Position = UDim2.new(0, 10, 1, -40),
-                Size = UDim2.new(1, -20, 0, 30),
+                Position = UDim2.new(0, 10, 1, -10 - Fit.Row(30)),
+                Size = UDim2.new(1, -20, 0, Fit.Row(30)),
                 TextXAlignment = top,
             }, frame)
             local function draw()
@@ -2436,6 +2460,7 @@ end
 
 Modules.dialog = function()
     local Env = use("env")
+    local Fit = use("fit")
     local Scope = use("scope")
     local Screen = use("screen")
     local Surface = use("surface")
@@ -2479,7 +2504,7 @@ Modules.dialog = function()
             Size = UDim2.fromScale(1, 0),
             RichText = true,
             Text = Util.Escape(title),
-            TextSize = 20,
+            TextSize = 22,
             TextWrapped = true,
         }, frame)
         local list = scope:Make("ScrollingFrame", {
@@ -2497,7 +2522,7 @@ Modules.dialog = function()
         }, list)
         local function fit()
             local area, factor = Surface.Area(hub), Surface.Factor(hub)
-            frame.Size = UDim2.fromOffset(math.min(360, area.X / factor - 24), 0)
+            frame.Size = UDim2.fromOffset(math.min(Fit.Wide(330), area.X / factor - 24), 0)
             local rest = (frame.AbsoluteSize.Y - (list.Visible and list.AbsoluteSize.Y or 0)) / factor
             local room = math.max(40, area.Y / factor - 24 - rest)
             list.Size = UDim2.new(1, 0, 0, math.min(body.AbsoluteSize.Y / factor, room))
@@ -2520,7 +2545,12 @@ Modules.dialog = function()
     local function buttons(scope, frame, list, pressed)
         local holder = scope:Make(
             "Frame",
-            { BackgroundTransparency = 1, LayoutOrder = 9, Pad = { 6, 0, 0, 0 }, Size = UDim2.new(1, 0, 0, 42) },
+            {
+                BackgroundTransparency = 1,
+                LayoutOrder = 9,
+                Pad = { 6, 0, 0, 0 },
+                Size = UDim2.new(1, 0, 0, 8 + Fit.Row(34)),
+            },
             frame
         )
         scope:Make("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8) }, holder)
@@ -2551,7 +2581,7 @@ Modules.dialog = function()
             Pad = { 0, 10, 0, 10 },
             Paint = { BackgroundColor3 = "bg", TextColor3 = "text", PlaceholderColor3 = "dim" },
             PlaceholderText = empty or "",
-            Size = UDim2.new(1, 0, 0, 36),
+            Size = UDim2.new(1, 0, 0, Fit.Row(36)),
             ClipsDescendants = true,
         }, frame)
     end
@@ -2678,6 +2708,7 @@ Modules.display = function()
     local Util = use("util")
     local Icons = use("icons")
     local Surface = use("surface")
+    local Fit = use("fit")
     local Safe = use("safe")
 
     local build = {}
@@ -2770,7 +2801,7 @@ Modules.display = function()
             Paint = { BackgroundColor3 = "bg", TextColor3 = "text" },
             Size = UDim2.fromScale(1, 0),
             RichText = true,
-            TextSize = 14,
+            TextSize = 16,
             TextWrapped = true,
             TextXAlignment = Enum.TextXAlignment.Left,
         }, frame)
@@ -2800,7 +2831,7 @@ Modules.display = function()
             Paint = { TextColor3 = "dim" },
             Position = UDim2.fromOffset(14, 0),
             Size = UDim2.new(1, -28, 1, 0),
-            TextSize = 15,
+            TextSize = 17,
             TextTruncate = cut,
         }, frame)
         local mark =
@@ -2808,7 +2839,7 @@ Modules.display = function()
         watch(scope, item, function()
             local named = item.Text ~= ""
             frame.Visible = item:Visible()
-            frame.Size = UDim2.new(1, 0, 0, named and 24 or 11)
+            frame.Size = UDim2.new(1, 0, 0, named and Fit.Row(24) or 11)
             label.Visible, label.Text = named, item.Text
             mark.Position = UDim2.new(0, 14, 1, named and -2 or -6)
         end)
@@ -2822,15 +2853,16 @@ Modules.display = function()
             { AutomaticSize = tall, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 0) },
             frame
         )
-        local label = words(scope, head, { Size = UDim2.new(1, -100, 0, 0) })
+        local label = words(scope, head, { Size = UDim2.new(1, -Fit.Wide(96) - 4, 0, 0) })
         local value = scope:Make("TextLabel", {
             AnchorPoint = Vector2.new(1, 0),
             Bold = true,
             Paint = { TextColor3 = "text" },
             Position = UDim2.fromScale(1, 0),
-            Size = UDim2.fromOffset(96, 17),
+            Size = UDim2.fromOffset(Fit.Wide(96), Fit.Wide(29)),
             TextTruncate = cut,
             TextXAlignment = right,
+            TextYAlignment = Enum.TextYAlignment.Top,
         }, head)
         local track = scope:Make(
             "Frame",
@@ -2858,10 +2890,10 @@ Modules.display = function()
         local height = item.Options.Height or 84
         local frame = block(scope, parent, order, { Pad = { 5, 14, 8, 14 } })
         scope:Make("UIListLayout", { Padding = UDim.new(0, 4) }, frame)
-        local head = scope:Make("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26) }, frame)
+        local head = scope:Make("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, Fit.Row(28)) }, frame)
         local label = scope:Make(
             "TextLabel",
-            { Paint = { TextColor3 = "text" }, Size = UDim2.new(1, -110, 1, 0), TextTruncate = cut },
+            { Paint = { TextColor3 = "text" }, Size = UDim2.new(1, -Fit.Wide(106) - 4, 1, 0), TextTruncate = cut },
             head
         )
         local value = scope:Make("TextLabel", {
@@ -2869,7 +2901,7 @@ Modules.display = function()
             Bold = true,
             Paint = { TextColor3 = "lamp" },
             Position = UDim2.fromScale(1, 0),
-            Size = UDim2.new(0, 106, 1, 0),
+            Size = UDim2.new(0, Fit.Wide(106), 1, 0),
             TextTruncate = cut,
             TextXAlignment = right,
         }, head)
@@ -2889,8 +2921,8 @@ Modules.display = function()
             {
                 Paint = { TextColor3 = "dim" },
                 Position = UDim2.fromOffset(7, 2),
-                Size = UDim2.new(1, -14, 0, 18),
-                TextSize = 14,
+                Size = UDim2.new(1, -14, 0, Fit.Row(20)),
+                TextSize = 16,
             },
             plot
         )
@@ -2898,9 +2930,9 @@ Modules.display = function()
             "TextLabel",
             {
                 Paint = { TextColor3 = "dim" },
-                Position = UDim2.new(0, 7, 1, -20),
-                Size = UDim2.new(1, -14, 0, 18),
-                TextSize = 14,
+                Position = UDim2.new(0, 7, 1, -2 - Fit.Row(20)),
+                Size = UDim2.new(1, -14, 0, Fit.Row(20)),
+                TextSize = 16,
             },
             plot
         )
@@ -2958,7 +2990,7 @@ Modules.display = function()
         local names = item.Options.Names
         local function cell()
             local columns = math.min(#names, item.Place.Side ~= "top" and 3 or Screen.Size.X < 620 and 2 or 4)
-            return UDim2.new(1 / columns, 0, 0, 44)
+            return UDim2.new(1 / columns, 0, 0, Fit.Wide(48))
         end
         local frame = block(scope, parent, order, { Pad = { 2, 14, 6, 14 } })
         local grid = scope:Make("UIGridLayout", {
@@ -2976,9 +3008,9 @@ Modules.display = function()
                 "TextLabel",
                 {
                     Paint = { TextColor3 = "dim" },
-                    Size = UDim2.new(1, -6, 0, 20),
+                    Size = UDim2.new(1, -6, 0, Fit.Wide(22)),
                     Text = name,
-                    TextSize = 16,
+                    TextSize = 18,
                     TextTruncate = cut,
                 },
                 cell
@@ -2986,9 +3018,9 @@ Modules.display = function()
             cells[name] = scope:Make("TextLabel", {
                 Bold = true,
                 Paint = { TextColor3 = "text" },
-                Position = UDim2.fromOffset(0, 18),
-                Size = UDim2.new(1, -6, 0, 24),
-                TextSize = 19,
+                Position = UDim2.fromOffset(0, Fit.Wide(20)),
+                Size = UDim2.new(1, -6, 0, Fit.Wide(27)),
+                TextSize = 21,
                 TextTruncate = cut,
             }, cell)
         end
@@ -3030,10 +3062,10 @@ Modules.display = function()
                 Paints = table.move(scope.Painted, #scope.Painted - count + 1, #scope.Painted, 1, {}),
             }
         end
-        local head = line(2, 26)
+        local head = line(2, Fit.Row(26))
         for column, name in columns do
             head.Cells[column].Text = name
-            Safe.Put(head.Cells[column], "TextSize", 16)
+            Safe.Put(head.Cells[column], "TextSize", Fit.Size(18))
             scope:Repaint(head.Paints[column], "TextColor3", "dim")
         end
         scope:Make(
@@ -3057,7 +3089,7 @@ Modules.display = function()
                 end
                 local drawn = lines[index]
                 if row and not drawn then
-                    drawn = line(3 + index, 27)
+                    drawn = line(3 + index, Fit.Row(27))
                     lines[index] = drawn
                 end
                 if drawn then
@@ -3117,18 +3149,18 @@ Modules.display = function()
                                 AutomaticSize = tall,
                                 BackgroundTransparency = 1,
                                 LayoutOrder = index,
-                                Size = UDim2.new(1, 0, 0, 26),
+                                Size = UDim2.new(1, 0, 0, Fit.Row(28)),
                             },
                             frame
                         ),
                     }
-                    drawn.Text = words(scope, drawn.Frame, { Size = UDim2.new(1, -74, 0, 26) })
+                    drawn.Text = words(scope, drawn.Frame, { Size = UDim2.new(1, -Fit.Wide(74), 0, Fit.Row(28)) })
                     drawn.Side = scope:Make("TextLabel", {
                         AnchorPoint = Vector2.new(1, 0),
                         Paint = { TextColor3 = "dim" },
                         Position = UDim2.fromScale(1, 0),
-                        Size = UDim2.fromOffset(70, 26),
-                        TextSize = 16,
+                        Size = UDim2.fromOffset(Fit.Wide(74), Fit.Row(28)),
+                        TextSize = 18,
                         TextTruncate = cut,
                         TextXAlignment = right,
                     }, drawn.Frame)
@@ -3287,7 +3319,8 @@ Modules.display = function()
 
     function build.players(scope, item, parent, order, hub)
         local options = item.Options
-        local line = 40
+        local short, high, wide = Fit.Row(40), Fit.Row(28), Fit.Wide(66)
+        local line = short
         local frame = block(scope, parent, order, { Pad = { 2, 14, 8, 14 } })
         local list = scope:Make("ScrollingFrame", {
             AutomaticCanvasSize = tall,
@@ -3297,26 +3330,26 @@ Modules.display = function()
         scope:Make("UIListLayout", { SortOrder = Enum.SortOrder.Name }, list)
         local none = scope:Make(
             "TextLabel",
-            { Paint = { TextColor3 = "dim" }, Size = UDim2.new(1, 0, 0, 28), Text = "Nobody else is here" },
+            { Paint = { TextColor3 = "dim" }, Size = UDim2.new(1, 0, 0, high), Text = "Nobody else is here" },
             frame
         )
         local buttons = options.Buttons or options.Pressed and { { "Pick", options.Pressed } } or {}
         local rows = {}
         local function measure()
             local count, many = 0, #buttons
-            local stacked = many * 66 > list.AbsoluteSize.X / Surface.Factor(hub) * 0.6
-            line = stacked and 74 or 40
+            local stacked = many * wide > list.AbsoluteSize.X / Surface.Factor(hub) * 0.6
+            line = stacked and short + high + 6 or short
             for _, row in rows do
                 count += 1
                 row.Holder.Size = UDim2.new(1, -6, 0, line)
-                row.Label.Size = UDim2.new(1, stacked and -40 or -40 - many * 66, 0, 40)
+                row.Label.Size = UDim2.new(1, stacked and -40 or -40 - many * wide, 0, short)
                 for index, button in row.Buttons do
                     if stacked then
-                        button.Position = UDim2.new((index - 1) / many, 36 - 36 * (index - 1) / many, 0, 40)
-                        button.Size = UDim2.new(1 / many, -36 / many - 4, 0, 28)
+                        button.Position = UDim2.new((index - 1) / many, 36 - 36 * (index - 1) / many, 0, short)
+                        button.Size = UDim2.new(1 / many, -36 / many - 4, 0, high)
                     else
-                        button.Position = UDim2.new(1, (index - many - 1) * 66 + 4, 0, 6)
-                        button.Size = UDim2.fromOffset(62, 28)
+                        button.Position = UDim2.new(1, (index - many - 1) * wide + 4, 0, (short - high) // 2)
+                        button.Size = UDim2.fromOffset(wide - 4, high)
                     end
                 end
             end
@@ -3352,7 +3385,7 @@ Modules.display = function()
                 Corner = 14,
                 Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=48&h=48"):format(player.UserId),
                 Paint = { BackgroundColor3 = "bg" },
-                Position = UDim2.fromOffset(0, 20),
+                Position = UDim2.fromOffset(0, short // 2),
                 Size = UDim2.fromOffset(28, 28),
             }, holder)
             local name = row:Make("TextLabel", {
@@ -3368,7 +3401,8 @@ Modules.display = function()
                     local mine, theirs = Env.Player.Character, player.Character
                     if mine and theirs and mine.PrimaryPart and theirs.PrimaryPart then
                         local far = math.floor((mine:GetPivot().Position - theirs:GetPivot().Position).Magnitude)
-                        text ..= ('  <font size="15" color="%s">%s studs</font>'):format(
+                        text ..= ('  <font size="%d" color="%s">%s studs</font>'):format(
+                            Fit.Size(17),
                             Theme.Hex("dim"),
                             Util.Commas(far)
                         )
@@ -3382,7 +3416,7 @@ Modules.display = function()
                     Corner = 5,
                     Paint = { BackgroundColor3 = "raise", TextColor3 = "text" },
                     Text = entry[1],
-                    TextSize = 16,
+                    TextSize = 18,
                     TextTruncate = cut,
                     TextXAlignment = center,
                 }, holder)
@@ -3442,6 +3476,7 @@ Modules.dock = function()
     local Theme = use("theme")
     local Safe = use("safe")
     local Menus = use("menus")
+    local Fit = use("fit")
 
     local Dock = {}
     Dock.__index = Dock
@@ -3455,13 +3490,15 @@ Modules.dock = function()
                 self:Update()
             end)
         end
-        Screen.Watch(hub.Scope, function()
+        local function again()
             if self.Frame then
                 self.Scope:Sweep()
-                self.Frame, self.Rows = nil, {}
+                self.Frame, self.Rows, self.Dragging = nil, {}, false
             end
             self:Update()
-        end)
+        end
+        Screen.Watch(hub.Scope, again)
+        hub:Listen("text", hub.Scope, again)
         return self
     end
 
@@ -3476,7 +3513,7 @@ Modules.dock = function()
             Corner = 8,
             Name = "List",
             Paint = { BackgroundColor3 = "bg" },
-            Size = UDim2.fromOffset(touch and 170 or 220, 0),
+            Size = UDim2.fromOffset(Fit.Wide(touch and 160 or 200), 0),
             ZIndex = 8,
         })
         self.Frame = frame
@@ -3489,7 +3526,7 @@ Modules.dock = function()
             LayoutOrder = -5000,
             Pad = { 0, 12, 0, 16 },
             Paint = { TextColor3 = "text" },
-            Size = UDim2.new(1, 0, 0, touch and 42 or 34),
+            Size = UDim2.new(1, 0, 0, Fit.Row(touch and 42 or 34)),
             Text = hub.Title,
             TextTruncate = Enum.TextTruncate.AtEnd,
             TextXAlignment = Enum.TextXAlignment.Left,
@@ -3553,6 +3590,13 @@ Modules.dock = function()
             return
         end
         local area, size = Surface.Area(hub), frame.AbsoluteSize
+        local scale = Fit.Scales[frame]
+        local now = Safe.Read(scale, "Scale", 1)
+        local fits = math.min(Surface.Factor(hub), (area.Y - 12) * now / math.max(size.Y, 1))
+        if math.abs(fits - now) > 0.005 then
+            Safe.Put(scale, "Scale", fits)
+            size = size * (fits / now)
+        end
         local place = hub.Look.Dock or {}
         local x, y =
             Surface.Clamp(hub, tonumber(place.X) or area.X, tonumber(place.Y) or (area.Y - size.Y) / 2, size.X, size.Y)
@@ -3586,8 +3630,8 @@ Modules.dock = function()
             Pad = { 4, pinned and 50 or 10, 6, 16 },
             Paint = { TextColor3 = "text" },
             RichText = true,
-            Size = UDim2.new(1, 0, 0, pinned and Screen.Touch and 46 or 30),
-            TextSize = 16,
+            Size = UDim2.new(1, 0, 0, Fit.Row(pinned and Screen.Touch and 46 or 32)),
+            TextSize = 18,
             TextWrapped = true,
             TextXAlignment = Enum.TextXAlignment.Left,
         }, self.Frame)
@@ -3687,7 +3731,8 @@ Modules.dock = function()
             row.Label.Text = Util.Escape(item.Text)
                 .. (
                     note
-                        and ('\n<font size="15" color="%s">%s</font>'):format(
+                        and ('\n<font size="%d" color="%s">%s</font>'):format(
+                            Fit.Size(17),
                             Theme.Hex(item.State == "problem" and "bad" or "dim"),
                             Util.Escape(note)
                         )
@@ -3851,8 +3896,41 @@ Modules.fit = function()
     local Env = use("env")
     local Safe = use("safe")
     local Theme = use("theme")
+    local Util = use("util")
 
-    local Fit = { Scales = setmetatable({}, { __mode = "k" }) }
+    local Fit = { Scales = setmetatable({}, { __mode = "k" }), Text = 100 }
+
+    local normal = 1.15
+    local ratio = normal
+
+    Fit.Sizes = { S = 88, M = 100, L = 115, XL = 150 }
+
+    function Fit.Percent(value, low, high)
+        value = Fit.Sizes[value] or tonumber(value)
+        return value and value == value and math.clamp(math.round(value), low, high) or nil
+    end
+
+    function Fit.Use(percent)
+        Fit.Text, ratio = percent, percent / 100 * normal
+    end
+
+    function Fit.Ratio()
+        return ratio
+    end
+
+    function Fit.Size(size)
+        return math.max(1, math.round(size * ratio))
+    end
+
+    function Fit.Row(height)
+        return math.round(height + 29 * (ratio - 1))
+    end
+
+    function Fit.Wide(width)
+        return math.round(width * ratio)
+    end
+
+    Util.Size = Fit.Size
 
     local capped = setmetatable({}, { __mode = "k" })
     local waiting = {}
@@ -4103,8 +4181,7 @@ Modules.hub = function()
 
     Hub.__index = Hub
     local live = {}
-    local shared = { "Theme", "Accent", "Visibility", "Motion" }
-    local sizes = { "S", "M", "L", "XL" }
+    local shared = { "Theme", "Accent", "Visibility", "Motion", "Text" }
     Hub.Guarded = "hub"
 
     local function running()
@@ -4132,6 +4209,7 @@ Modules.hub = function()
         "SideList",
         "Size",
         "StartHidden",
+        "TextSize",
         "Theme",
         "Title",
         "Version",
@@ -4172,9 +4250,8 @@ Modules.hub = function()
             picked.Accent = saved.Accent
         end
         picked.Visibility = tonumber(saved.Visibility)
-        if table.find(sizes, saved.Size) then
-            picked.Size = saved.Size
-        end
+        picked.Size = Fit.Percent(saved.Size, 60, 150)
+        picked.Text = Fit.Percent(saved.Text, 70, 160)
         picked.Key = openKey(saved.Key)
         if type(saved.Pause) == "string" and openKey(saved.Pause:match("^(%w+):%a+$")) then
             picked.Pause = saved.Pause
@@ -4267,7 +4344,8 @@ Modules.hub = function()
             Theme = saved.Theme or Theme.Sets[options.Theme] and options.Theme or "Pine",
             Accent = saved.Accent,
             Visibility = math.clamp(saved.Visibility or tonumber(options.Visibility) or 100, 30, 100),
-            Size = saved.Size or table.find(sizes, options.Size) and options.Size or "M",
+            Size = saved.Size or Fit.Percent(options.Size, 60, 150) or 100,
+            Text = saved.Text or Fit.Percent(options.TextSize, 70, 160) or live[1] and live[1].Look.Text or 100,
             Key = saved.Key or openKey(options.OpenKey) or "RightControl",
             List = if saved.List ~= nil then saved.List else options.SideList ~= false,
             Tips = saved.Tips ~= false,
@@ -4298,8 +4376,12 @@ Modules.hub = function()
                 )
             )
         end
-        if options.Size ~= nil and not table.find(sizes, options.Size) then
-            hub:Warn('Size is "S", "M", "L" or "XL"')
+        local size, text = Fit.Percent(options.Size, 60, 150), Fit.Percent(options.TextSize, 70, 160)
+        if options.Size ~= nil and (not size or size ~= (Fit.Sizes[options.Size] or tonumber(options.Size))) then
+            hub:Warn('Size is a number from 60 to 150, or "S", "M", "L" or "XL"')
+        end
+        if options.TextSize ~= nil and (not text or text ~= tonumber(options.TextSize)) then
+            hub:Warn("TextSize is a number from 70 to 160")
         end
         if options.OpenKey ~= nil and not openKey(options.OpenKey) then
             hub:Warn(
@@ -4309,11 +4391,16 @@ Modules.hub = function()
         Theme.Motion = hub.Look.Motion
         Theme.Use(hub.Look.Theme, hub.Look.Accent)
         Theme.Fade(hub.Look.Visibility / 100)
+        local grown = Fit.Text ~= hub.Look.Text
+        Fit.Use(hub.Look.Text)
         for _, other in live do
             for _, name in shared do
                 other.Look[name] = hub.Look[name]
             end
             other:Signal("look")
+            if grown then
+                other:Signal("text")
+            end
         end
         table.insert(live, hub)
         hub.Scope:Add(function()
@@ -4979,6 +5066,11 @@ Modules.hub = function()
         if self.Closed then
             return
         end
+        if name == "Size" then
+            value = Fit.Percent(value, 60, 150) or self.Look.Size
+        elseif name == "Text" then
+            value = Fit.Percent(value, 70, 160) or self.Look.Text
+        end
         local stale = name == "Theme"
             and (self.Look.Accent or Theme.Accent or Theme.Name ~= value or self.Picked.Theme ~= value)
         if self.Look[name] == value and not stale then
@@ -4997,9 +5089,14 @@ Modules.hub = function()
             Theme.Fade(value / 100)
         elseif name == "Motion" then
             Theme.Motion = value
+        elseif name == "Text" then
+            Fit.Use(value)
         end
         for _, hub in changed do
             hub:Signal("look")
+            if name == "Text" then
+                hub:Signal("text")
+            end
             hub:LookLater()
         end
     end
@@ -6497,7 +6594,7 @@ Modules.main = function()
     local Level = use("level")
 
     local Emberpine = {
-        Version = "1.2.0",
+        Version = "1.3.0",
         License = "Emberpine, Copyright (c) 2026 Pops, MIT License. "
             .. "Icons: Lucide (ISC License, Copyright (c) Lucide Icons and Contributors; parts from Feather, MIT License, Copyright (c) Cole Bemis). "
             .. "Icon ids: Fluent (MIT License, Copyright (c) 2023 dawid). "
@@ -6738,6 +6835,7 @@ end
 
 Modules.obsidian = function()
     local Controls = use("controls")
+    local Fit = use("fit")
     local Env = use("env")
     local Hub = use("hub")
     local Icons = use("icons")
@@ -9101,7 +9199,7 @@ Modules.obsidian = function()
                 BackgroundColor3 = style == "Primary" and "lamp" or "raise",
                 TextColor3 = style == "Primary" and "ink" or style == "Destructive" and "bad" or "text",
             },
-            Size = UDim2.fromOffset(60, 34),
+            Size = UDim2.fromOffset(60, Fit.Row(34)),
             Text = plain(given.Title or name),
             TextXAlignment = Enum.TextXAlignment.Center,
         }, parent)
@@ -9138,7 +9236,7 @@ Modules.obsidian = function()
         local function words(order, size, color, own)
             local label = scope:Make("TextLabel", {
                 AutomaticSize = Enum.AutomaticSize.Y,
-                Bold = size == 20,
+                Bold = size == 22,
                 LayoutOrder = order,
                 Pad = { 0, 14, 0, 14 },
                 Paint = { TextColor3 = color },
@@ -9152,8 +9250,8 @@ Modules.obsidian = function()
             end
             return label
         end
-        local head = words(1, 20, "text", info.TitleColor)
-        local text = words(2, 17, "dim", info.DescriptionColor)
+        local head = words(1, 22, "text", info.TitleColor)
+        local text = words(2, 19, "dim", info.DescriptionColor)
         local body = scope:Make("Frame", {
             AutomaticSize = Enum.AutomaticSize.Y,
             BackgroundTransparency = 1,
@@ -9604,6 +9702,8 @@ Modules.obsidian = function()
             SpecificCorners = {},
             TabButtons = {},
             Tabs = {},
+            TextScale = Fit.Ratio(),
+            TextScaleSignals = {},
             Toggles = {},
             TweenInfo = TweenInfo.new(0.1),
             Unloaded = false,
@@ -9713,7 +9813,7 @@ Modules.obsidian = function()
                     Closed = false,
                     Listen = Hub.Listen,
                     Log = nothing,
-                    Look = { Messages = true, Size = "M" },
+                    Look = { Messages = true, Size = 100, Text = 100 },
                     Scope = Scope.new(),
                     Signals = {},
                 }
@@ -9817,7 +9917,7 @@ Modules.obsidian = function()
             end
             Library.DPIScale = percent / 100
             if hub and not hub.Closed then
-                hub.Look.Size = Library.DPIScale < 0.9 and "S" or Library.DPIScale > 1.1 and "L" or "M"
+                hub.Look.Size = Fit.Percent(percent, 60, 150)
                 hub:Signal("look")
             end
         end
@@ -9874,14 +9974,21 @@ Modules.obsidian = function()
                 slot += 1
             end
             local scope = Scope.new(hub.Scope)
+            local function high()
+                return image and 44 or Fit.Row(40)
+            end
+            local function home()
+                return UDim2.fromOffset(6, 6 + math.max(50, Fit.Row(46)) * slot)
+            end
+            local rest = home()
             local object = scope:Make("TextButton", {
                 AutomaticSize = Enum.AutomaticSize.X,
                 Bold = true,
                 Corner = 8,
                 Pad = { 0, 12, 0, 12 },
                 Paint = { BackgroundColor3 = "bg", TextColor3 = "text" },
-                Position = UDim2.fromOffset(6, 6 + 50 * slot),
-                Size = UDim2.fromOffset(44, 44),
+                Position = rest,
+                Size = UDim2.fromOffset(44, high()),
                 Text = image and "" or plain(text or "Button"),
                 TextXAlignment = Enum.TextXAlignment.Center,
                 ZIndex = 9,
@@ -9898,6 +10005,14 @@ Modules.obsidian = function()
                     Size = UDim2.fromOffset(size or 24, size or 24),
                 }, object)
             end
+            hub:Listen("text", scope, function()
+                Safe.Put(object, "TextSize", Fit.Size(19))
+                object.Size = UDim2.fromOffset(44, high())
+                if object.Position == rest then
+                    rest = home()
+                    object.Position = rest
+                end
+            end)
             local from, start, moved
             Pointer.Drag(scope, object, {
                 Start = function(input)
@@ -10164,6 +10279,20 @@ Modules.obsidian = function()
             table.insert(Library.UnloadSignals, listener)
         end
 
+        function Library:OnTextScale(listener)
+            table.insert(Library.TextScaleSignals, listener)
+        end
+
+        local function rescale()
+            if Library.Unloaded or Library.TextScale == Fit.Ratio() then
+                return
+            end
+            Library.TextScale = Fit.Ratio()
+            for _, listener in table.clone(Library.TextScaleSignals) do
+                Library:SafeCallback(listener, Library.TextScale)
+            end
+        end
+
         function Library:GiveSignal(connection)
             local kind = typeof(connection)
             if kind == "RBXScriptConnection" or kind == "RBXScriptSignal" or kind == "table" then
@@ -10223,6 +10352,7 @@ Modules.obsidian = function()
                     "Registry",
                     "Signals",
                     "Tabs",
+                    "TextScaleSignals",
                     "Toggles",
                     "UnloadSignals",
                 }
@@ -10512,6 +10642,8 @@ Modules.obsidian = function()
             end
             hub:Ready()
             Library.Hub, Library.ScreenGui = hub, hub.Gui
+            hub:Listen("text", hub.Scope, rescale)
+            rescale()
             Theme.Listeners[themed] = true
             recolor()
             adopt()
@@ -11528,7 +11660,7 @@ Modules.report = function()
 
     function Report.Text(hub)
         local lines = {
-            "Emberpine 1.2.0",
+            "Emberpine 1.3.0",
             "Script: " .. Report.Clean(hub.Title),
             "Executor: " .. say(function()
                 return (identifyexecutor or getexecutorname)()
@@ -11550,6 +11682,7 @@ end
 
 Modules.rowmenu = function()
     local Safe = use("safe")
+    local Fit = use("fit")
     local Env = use("env")
     local Scope = use("scope")
     local Screen = use("screen")
@@ -11633,22 +11766,22 @@ Modules.rowmenu = function()
         if #list == 0 or scope.Dead or hub.Closed then
             return false
         end
-        local line = (Screen.Phone or Screen.Touch) and 44 or 32
+        local line = Fit.Row((Screen.Phone or Screen.Touch) and 44 or 32)
         local top = 0
         if note then
             for part in note:gmatch("[^\n]+") do
-                top += math.ceil(#part / 24) * 18
+                top += math.ceil(#part / 24) * Fit.Wide(24)
             end
-            top = math.min(top, 108) + 10
+            top = math.min(top, Fit.Wide(144)) + 10
         end
-        Popup.Open(hub, anchor, width, #list * line + 10 + top, function(pop, frame)
+        Popup.Open(hub, anchor, Fit.Wide(width), #list * line + 10 + top, function(pop, frame)
             if note then
                 pop:Make("TextLabel", {
                     Paint = { TextColor3 = "dim" },
                     Position = UDim2.fromOffset(12, 6),
                     Size = UDim2.new(1, -24, 0, top - 6),
                     Text = note,
-                    TextSize = 15,
+                    TextSize = 17,
                     TextTruncate = Enum.TextTruncate.AtEnd,
                     TextWrapped = true,
                     TextYAlignment = Enum.TextYAlignment.Top,
@@ -11927,13 +12060,13 @@ Modules.scope = function()
         TextLabel = {
             BorderSizePixel = 0,
             BackgroundTransparency = 1,
-            TextSize = 17,
+            TextSize = 19,
             TextXAlignment = Enum.TextXAlignment.Left,
         },
-        TextButton = { BorderSizePixel = 0, AutoButtonColor = false, TextSize = 17, Text = "" },
+        TextButton = { BorderSizePixel = 0, AutoButtonColor = false, TextSize = 19, Text = "" },
         TextBox = {
             BorderSizePixel = 0,
-            TextSize = 17,
+            TextSize = 19,
             Text = "",
             ClearTextOnFocus = false,
             TextXAlignment = Enum.TextXAlignment.Left,
@@ -12071,6 +12204,9 @@ Modules.scope = function()
             elseif property ~= "Fade" and property ~= "Bold" then
                 plain[property] = value
             end
+        end
+        if text then
+            plain.TextSize = Fit.Size(plain.TextSize or base[class].TextSize)
         end
         Safe.Fill(object, plain)
         object.Parent = parent
@@ -12815,6 +12951,7 @@ end
 
 Modules.settings = function()
     local Env = use("env")
+    local Fit = use("fit")
     local Theme = use("theme")
     local Util = use("util")
     local Report = use("report")
@@ -13194,17 +13331,31 @@ Modules.settings = function()
         visible:On(function(value)
             hub:SetLook("Visibility", value)
         end)
-        style
-            :Choice("Size", {
-                Default = look.Size,
-                Id = "Emberpine.Size",
+        local function scale(name, id, low, high, tip)
+            local item = style:Slider(name, {
+                Default = look[id],
+                Id = "Emberpine." .. id,
+                Max = high,
+                Min = low,
                 Save = false,
-                Tip = "Makes the whole menu smaller or bigger.",
-                Values = { "S", "M", "L", "XL" },
+                Tip = tip,
+                Unit = "%",
             })
-            :On(function(value)
-                hub:SetLook("Size", value)
+            local old = item.Set
+            item.Set = function(self, value)
+                return old(self, Fit.Percent(value, low, high) or value)
+            end
+            item.Let = function(value)
+                hub:SetLook(id, value)
+            end
+            item:On(function(value)
+                if not item.Held then
+                    hub:SetLook(id, value)
+                end
             end)
+        end
+        scale("Menu Size", "Size", 60, 150, "Makes the whole menu smaller or bigger. Let go to see it.")
+        scale("Text Size", "Text", 70, 160, "Makes only the text smaller or bigger. Let go to see it.")
         style
             :Toggle(
                 "Animations",
@@ -13304,7 +13455,9 @@ Modules.settings = function()
         end
 
         hub:Listen("look", hub.Scope, function()
-            for _, name in { "Theme", "Accent", "Visibility", "Size", "Motion", "Key", "List", "Messages", "Tips" } do
+            for _, name in
+                { "Theme", "Accent", "Visibility", "Size", "Text", "Motion", "Key", "List", "Messages", "Tips" }
+            do
                 local item, value = hub.Items["Emberpine." .. name], hub.Look[name]
                 if name == "Accent" then
                     value = accent(hub.Look)
@@ -13312,7 +13465,7 @@ Modules.settings = function()
                 if name == "Theme" and not table.find(item.Values, value) then
                     item:SetValues(Theme.Order)
                 end
-                if item.Value ~= value and item:Assign(value) then
+                if not item.Held and item.Value ~= value and item:Assign(value) then
                     if not hub.Started then
                         item.Default = item:Saved()
                     end
@@ -13535,15 +13688,14 @@ Modules.surface = function()
 
     local Surface = {}
 
-    local sizes = { S = 0.88, M = 1, L = 1.15 }
-
     function Surface.Factor(hub)
-        if hub.Look.Size == "XL" then
+        local wanted = hub.Look.Size / 100
+        if wanted > 1.15 then
             local area = Surface.Area(hub)
             local fits = math.min((area.X - 24) / 600, (area.Y - 24) / 400)
-            return math.clamp(math.floor(fits * 100) / 100, sizes.L, 1.5)
+            return math.min(wanted, math.max(1.15, math.floor(fits * 100) / 100))
         end
-        return sizes[hub.Look.Size] or 1
+        return wanted
     end
 
     function Surface.Scale(hub, scope, object)
@@ -13553,7 +13705,7 @@ Modules.surface = function()
         Fit.Scales[object] = scale
         local function fit()
             Safe.Put(scale, "Scale", Surface.Factor(hub))
-            if hub.Look.Size == "XL" and Fit.Big() then
+            if hub.Look.Size > 115 and Fit.Big() then
                 Fit.All()
             end
         end
@@ -13768,6 +13920,7 @@ Modules.tip = function()
     local Scope = use("scope")
     local Surface = use("surface")
     local Safe = use("safe")
+    local Fit = use("fit")
 
     local Tip = {}
 
@@ -13799,12 +13952,16 @@ Modules.tip = function()
                 Pad = { 5, 10, 6, 10 },
                 Paint = { BackgroundColor3 = "text", TextColor3 = "bg" },
                 Text = text,
-                TextSize = 16,
+                TextSize = 18,
                 TextWrapped = true,
                 ZIndex = 90,
             })
             local limit = Safe.New("UISizeConstraint")
-            Safe.Put(limit, "MaxSize", Vector2.new(280, math.huge))
+            Safe.Put(
+                limit,
+                "MaxSize",
+                Vector2.new(math.min(Fit.Wide(260), Surface.Area(hub).X / Surface.Factor(hub) - 12), math.huge)
+            )
             limit.Parent = label
             Surface.Scale(hub, scope, label)
             label.Visible = false
@@ -13878,6 +14035,7 @@ end
 
 Modules.toast = function()
     local Scope = use("scope")
+    local Fit = use("fit")
     local Screen = use("screen")
     local Surface = use("surface")
     local Level = use("level")
@@ -13890,13 +14048,19 @@ Modules.toast = function()
     function Toast.Attach(hub)
         local self = setmetatable({ Hub = hub, Shown = {}, Waiting = {} }, Toast)
         hub.Toast = self
+        local function size()
+            return UDim2.fromOffset(
+                math.min(Fit.Wide(264), math.floor(Surface.Area(hub).X / Surface.Factor(hub)) - 28),
+                0
+            )
+        end
         self.Holder = hub.Scope:Make("Frame", {
             Name = "Messages",
             AnchorPoint = Vector2.new(1, 1),
             AutomaticSize = Enum.AutomaticSize.Y,
             BackgroundTransparency = 1,
             Position = UDim2.new(1, -14, 1, -14),
-            Size = UDim2.fromOffset(290, 0),
+            Size = size(),
             ZIndex = 70,
         }, hub.Gui)
         hub.Scope:Make(
@@ -13905,6 +14069,11 @@ Modules.toast = function()
             self.Holder
         )
         Surface.Scale(hub, hub.Scope, self.Holder)
+        for _, name in { "look", "text" } do
+            hub:Listen(name, hub.Scope, function()
+                self.Holder.Size = size()
+            end)
+        end
     end
 
     local Note = {}
@@ -14066,7 +14235,7 @@ Modules.toast = function()
                 BackgroundTransparency = 1,
                 LayoutOrder = 3,
                 Pad = { 8, 0, 0, 0 },
-                Size = UDim2.new(1, 0, 0, Screen.Touch and 46 or 36),
+                Size = UDim2.new(1, 0, 0, 4 + Fit.Row(Screen.Touch and 42 or 32)),
             }, body)
             local button = scope:Make("TextButton", {
                 Bold = true,
@@ -14469,11 +14638,17 @@ Modules.util = function()
         text = text:gsub("%*(.-)%*", wrap("i"))
         text = text:gsub("~~(.-)~~", wrap("s"))
         text = text:gsub("\1(%d+)\2", function(index)
-            return '<font size="14" family="rbxasset://fonts/families/RobotoMono.json">'
+            return '<font size="'
+                .. Util.Size(16)
+                .. '" family="rbxasset://fonts/families/RobotoMono.json">'
                 .. codes[tonumber(index)]
                 .. "</font>"
         end)
         return text
+    end
+
+    function Util.Size(size)
+        return size
     end
 
     function Util.Markdown(source)
@@ -14483,7 +14658,7 @@ Modules.util = function()
             local title = line:match("^#+%s+(.+)$")
             local bullet = line:match("^%s*[%-%*]%s+(.+)$")
             if title then
-                table.insert(lines, '<font size="20"><b>' .. spans(title) .. "</b></font>")
+                table.insert(lines, '<font size="' .. Util.Size(22) .. '"><b>' .. spans(title) .. "</b></font>")
             elseif bullet then
                 table.insert(lines, "  •  " .. spans(bullet))
             else
@@ -14572,6 +14747,7 @@ Modules.window = function()
     local Util = use("util")
     local Safe = use("safe")
     local Menus = use("menus")
+    local Fit = use("fit")
 
     local Window = {}
     Window.__index = Window
@@ -14617,6 +14793,9 @@ Modules.window = function()
         hub:Listen("look", hub.Scope, function()
             self:Fit()
         end)
+        hub:Listen("text", hub.Scope, function()
+            self:Update()
+        end)
         for _, name in { "content", "ready" } do
             hub:Listen(name, hub.Scope, function()
                 self:Grow()
@@ -14641,14 +14820,21 @@ Modules.window = function()
             return
         end
         local mode = (Screen.Phone and "p" or "d") .. (Screen.Touch and "t" or "m")
-        if self.Frame and self.Mode ~= mode then
+        local size = Fit.Text
+        if self.Frame and (self.Mode ~= mode or self.Size ~= size) then
+            self.Back = self.Mode == mode and self:Keep() or nil
             self.Scope:Sweep()
             self.Frame, self.Pages, self.Results, self.Now = nil, {}, nil, nil
-            self.Query = ""
+            self.Query, self.Dragging = "", false
         end
-        self.Mode = mode
+        self.Mode, self.Size = mode, size
         if hub.Open and not self.Frame then
             self:Draw()
+            local back = self.Back
+            self.Back = nil
+            if back then
+                back()
+            end
         end
         if self.Frame then
             self.Frame.Visible = hub.Open
@@ -14659,6 +14845,48 @@ Modules.window = function()
             end
             self:Fit()
             self:Foot()
+        end
+    end
+
+    function Window:Keep()
+        local query, page = self.Query, self.Now
+        local view = page and self.Pages[page]
+        local function sizes(frame)
+            return Safe.Read(frame, "CanvasPosition", Vector2.zero).Y,
+                Safe.Read(frame, "AbsoluteCanvasSize", Vector2.zero).Y
+        end
+        local spot, long = 0, 0
+        if view then
+            spot, long = sizes(view.Frame)
+            long -= view.Frame.AbsoluteSize.Y
+        end
+        return function()
+            if query ~= "" then
+                self.Find.Text = query
+                self:Search(query)
+                return
+            end
+            view = self.Now == page and page and self.Pages[page]
+            if not view or spot <= 0 or long <= 0 then
+                return
+            end
+            local frame = view.Frame
+            view.Scope:Add(task.spawn(function()
+                local last, calm = nil, 0
+                for _ = 1, 30 do
+                    task.wait()
+                    local _, now = sizes(frame)
+                    local most = now - frame.AbsoluteSize.Y
+                    calm = most == last and calm + 1 or 0
+                    last = most
+                    if most > 0 then
+                        Safe.Put(frame, "CanvasPosition", Vector2.new(0, math.clamp(spot / long, 0, 1) * most))
+                        if calm >= 5 then
+                            return
+                        end
+                    end
+                end
+            end))
         end
     end
 
@@ -14679,8 +14907,11 @@ Modules.window = function()
         Surface.Scale(hub, scope, frame)
         scope:Make("TextButton", { BackgroundTransparency = 1, Modal = true, Size = UDim2.fromOffset(1, 1) }, frame)
 
-        self.Head =
-            scope:Make("Frame", { Active = true, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 52) }, frame)
+        self.Head = scope:Make(
+            "Frame",
+            { Active = true, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, Fit.Row(52)) },
+            frame
+        )
         scope:Make("Frame", {
             AnchorPoint = Vector2.new(0, 0.5),
             Corner = 2,
@@ -14692,9 +14923,9 @@ Modules.window = function()
             Bold = true,
             Paint = { TextColor3 = "text" },
             Position = UDim2.fromOffset(30, 0),
-            Size = UDim2.new(0, 130, 1, 0),
+            Size = UDim2.new(0, Fit.Wide(118), 1, 0),
             Text = hub.Title,
-            TextSize = 19,
+            TextSize = 21,
             TextTruncate = cut,
         }, self.Head)
         hub:Listen("title", scope, function()
@@ -14705,7 +14936,7 @@ Modules.window = function()
         end)
 
         local touch = Controls.Big()
-        local size = touch and 40 or 32
+        local size = Fit.Row(touch and 40 or 32)
         self.Bar = scope:Make(
             "Frame",
             { AnchorPoint = Vector2.new(1, 0), BackgroundTransparency = 1, Position = UDim2.fromScale(1, 0) },
@@ -14747,7 +14978,7 @@ Modules.window = function()
             Paint = { TextColor3 = "text" },
             Position = UDim2.new(1, -50, 0.5, 0),
             RichText = true,
-            Size = UDim2.fromOffset(150, size),
+            Size = UDim2.fromOffset(Fit.Wide(150), size),
             TextTruncate = cut,
             TextXAlignment = Enum.TextXAlignment.Right,
         }, self.Bar)
@@ -14799,7 +15030,8 @@ Modules.window = function()
             hub:Toggle(false)
         end)
 
-        self.Side = scope:Make("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 52) }, frame)
+        self.Side =
+            scope:Make("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, Fit.Row(52)) }, frame)
         self.Split = scope:Make("Frame", { Paint = { BackgroundColor3 = "line" } }, frame)
         self.Upper = scope:Make("ScrollingFrame", {
             AutomaticCanvasSize = tall,
@@ -14940,7 +15172,7 @@ Modules.window = function()
 
     function Window:Fit()
         local hub, frame = self.Hub, self.Frame
-        if not frame or self.Dragging then
+        if not frame or self.Dragging or self.Size ~= Fit.Text then
             return
         end
         local area, factor = Surface.Area(hub), Surface.Factor(hub)
@@ -14966,9 +15198,10 @@ Modules.window = function()
 
     function Window:Arrange()
         local width = self.Frame.Size.X.Offset
-        local small = Screen.Phone or width < 600
-        local rail = small and 58 or 164
-        local foot = Controls.Big() and 48 or 42
+        local full = math.max(Fit.Wide(150), 74 + Fit.Wide(86))
+        local small = Screen.Phone or width < 600 or width - full < Fit.Wide(250)
+        local rail = small and 58 or full
+        local head, foot = Fit.Row(52), Fit.Row(Controls.Big() and 48 or 42)
         if self.Hub.Options.Bar == false then
             foot = 0
         end
@@ -14978,20 +15211,20 @@ Modules.window = function()
         end
         self.Brand.Visible = not small
         self.Bar.Size = UDim2.new(1, -rail, 1, 0)
-        local chip = width - rail > 470
+        local chip = width - rail > Fit.Wide(430)
         self.Chip.Visible = chip and self.Hub.Options.Configs ~= false
-        self.Find.Size = UDim2.new(1, chip and -226 or -72, 0, Controls.Big() and 40 or 32)
-        self.Side.Size = UDim2.new(0, rail, 1, -52 - foot)
-        self.Split.Position, self.Split.Size = UDim2.fromOffset(rail, 52), UDim2.new(0, 1, 1, -52 - foot)
-        self.Body.Position, self.Body.Size = UDim2.fromOffset(rail + 1, 52), UDim2.new(1, -rail - 1, 1, -52 - foot)
+        self.Find.Size = UDim2.new(1, chip and -76 - Fit.Wide(150) or -72, 0, Fit.Row(Controls.Big() and 40 or 32))
+        self.Side.Size = UDim2.new(0, rail, 1, -head - foot)
+        self.Split.Position, self.Split.Size = UDim2.fromOffset(rail, head), UDim2.new(0, 1, 1, -head - foot)
+        self.Body.Position, self.Body.Size = UDim2.fromOffset(rail + 1, head), UDim2.new(1, -rail - 1, 1, -head - foot)
         self.Base.Visible = foot > 0
         self.Base.Size = UDim2.new(1, 0, 0, foot)
         self.Lead.Visible = not small or self.Hub.Paused
-        self.Lead.Size = UDim2.new(0, small and 56 or 140, 1, 0)
+        self.Lead.Size = UDim2.new(0, small and Fit.Wide(56) or rail - 12, 1, 0)
         self:Status()
-        local start = small and (self.Hub.Paused and 80 or 12) or rail + 12
+        local start = small and (self.Hub.Paused and 24 + Fit.Wide(56) or 12) or rail + 12
         self.Strip.Position, self.Strip.Size = UDim2.fromOffset(start, 1), UDim2.new(1, -start - 26, 1, -1)
-        local single = width - rail < 470
+        local single = width - rail < Fit.Wide(430)
         if self.Single ~= single then
             self.Single = single
             for _, page in self.Pages do
@@ -15029,7 +15262,7 @@ Modules.window = function()
         self.RailScope = scope
         self.Buttons = {}
         local hub = self.Hub
-        local height = Controls.Big() and 44 or 36
+        local height = Fit.Row(Controls.Big() and 44 or 36)
         local low = 0
         for index, tab in hub.Tabs do
             if tab.Hidden then
@@ -15070,9 +15303,9 @@ Modules.window = function()
                 Bold = true,
                 Paint = { TextColor3 = "lamp" },
                 Position = UDim2.new(1, self.Small and -3 or -10, 0, self.Small and -2 or 0),
-                Size = self.Small and UDim2.fromOffset(20, 18) or UDim2.new(0, 34, 1, 0),
+                Size = self.Small and UDim2.fromOffset(20, Fit.Row(18)) or UDim2.new(0, 34, 1, 0),
                 Text = "",
-                TextSize = self.Small and 15 or 17,
+                TextSize = self.Small and 16 or 19,
                 TextXAlignment = Enum.TextXAlignment.Right,
             }, button)
             scope:Connect(button.Activated, function()
@@ -15131,7 +15364,7 @@ Modules.window = function()
         end
         local owner = tab.Parent or tab
         owner.Current = tab.Parent and tab or owner.Current
-        self.Tab, self.Guess = owner, false
+        self.Tab, self.Guess, self.Back = owner, false, nil
         if self.Query ~= "" then
             self.Query = ""
             if self.Find then
@@ -15188,7 +15421,7 @@ Modules.window = function()
         end
         local scope = Scope.new(self.Scope)
         self.PageScope, self.Names = scope, {}
-        local high = Controls.Big() and 38 or 30
+        local high = Fit.Row(Controls.Big() and 38 or 30)
         self.Offset = high + 8
         local strip = scope:Make("ScrollingFrame", {
             AutomaticCanvasSize = Enum.AutomaticSize.X,
@@ -15221,6 +15454,43 @@ Modules.window = function()
         self:Counts()
     end
 
+    local function redraw(scope, frame)
+        local stamp, busy = 0, false
+        local function spot()
+            return Safe.Read(frame, "CanvasPosition", Vector2.zero).Y
+        end
+        local function nudge()
+            stamp += 1
+            if busy then
+                return
+            end
+            busy = true
+            scope:Add(task.spawn(function()
+                local seen
+                repeat
+                    seen = stamp
+                    task.wait(0.05)
+                until seen == stamp
+                busy = false
+                scope.Held[coroutine.running()] = nil
+                local room = Safe.Read(frame, "AbsoluteCanvasSize", Vector2.zero).Y - frame.AbsoluteSize.Y
+                local at = spot()
+                local step = at + 1 <= room and 1 or -1
+                if room < 1 or at + step < 0 or not frame.Visible then
+                    return
+                end
+                Safe.Put(frame, "CanvasPosition", Vector2.new(0, at + step))
+                task.wait()
+                if math.abs(spot() - at - step) < 0.5 then
+                    Safe.Put(frame, "CanvasPosition", Vector2.new(0, at))
+                end
+            end))
+        end
+        for _, name in { "AbsoluteCanvasSize", "AbsoluteSize", "Visible" } do
+            Safe.Changed(scope, frame, name, nudge)
+        end
+    end
+
     function Window:Page()
         local scope = Scope.new(self.Scope)
         local frame = scope:Make("ScrollingFrame", {
@@ -15232,6 +15502,7 @@ Modules.window = function()
             VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
         }, self.Body)
         scope:Make("UIListLayout", { Padding = UDim.new(0, 12) }, frame)
+        redraw(scope, frame)
         return { Scope = scope, Frame = frame, Pairs = {}, Done = {}, Views = {}, Count = 0, Rows = {} }
     end
 
@@ -15312,8 +15583,8 @@ Modules.window = function()
                 LayoutOrder = 1,
                 Pad = { 8, 34, 5, 14 },
                 Paint = { TextColor3 = "text" },
-                Size = UDim2.new(1, 0, 0, 36),
-                TextSize = 18,
+                Size = UDim2.new(1, 0, 0, Fit.Row(36)),
+                TextSize = 20,
                 TextWrapped = true,
                 TextXAlignment = Enum.TextXAlignment.Left,
             }, frame)
@@ -15421,6 +15692,9 @@ Modules.window = function()
     end
 
     function Window:Search(text, again)
+        if not self.Frame then
+            return
+        end
         text = text:lower():gsub("^%s+", ""):gsub("%s+$", "")
         if text == self.Query and not again then
             return
@@ -15493,9 +15767,10 @@ Modules.window = function()
         if close then
             local near = #hits > 0
             view.Scope:Make("TextLabel", {
+                AutomaticSize = tall,
                 LayoutOrder = near and 0 or 2,
                 Paint = { TextColor3 = "dim" },
-                Size = UDim2.new(1, 0, 0, near and 40 or 90),
+                Size = UDim2.new(1, 0, 0, Fit.Row(near and 36 or 86)),
                 Text = near and "Nothing has that name. These are close:"
                     or "No setting matches that. Try a shorter word.",
                 TextWrapped = true,
@@ -15562,7 +15837,7 @@ Modules.window = function()
                     Pad = { 0, 10, 0, 20 },
                     Paint = { BackgroundColor3 = "surf", TextColor3 = "text" },
                     RichText = true,
-                    Size = UDim2.fromOffset(0, Controls.Big() and 38 or 30),
+                    Size = UDim2.fromOffset(0, Fit.Row(Controls.Big() and 38 or 30)),
                 }, self.Strip)
                 job.Lamp = Lamp.new(scope, {
                     AnchorPoint = Vector2.new(0, 0.5),

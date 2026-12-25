@@ -2,6 +2,7 @@ local Env = use("env")
 local Scope = use("scope")
 local Surface = use("surface")
 local Safe = use("safe")
+local Fit = use("fit")
 
 local Tip = {}
 
@@ -33,12 +34,12 @@ function Tip.Attach(hub)
             Pad = { 5, 10, 6, 10 },
             Paint = { BackgroundColor3 = "text", TextColor3 = "bg" },
             Text = text,
-            TextSize = 16,
+            TextSize = 18,
             TextWrapped = true,
             ZIndex = 90,
         })
         local limit = Safe.New("UISizeConstraint")
-        Safe.Put(limit, "MaxSize", Vector2.new(280, math.huge))
+        Safe.Put(limit, "MaxSize", Vector2.new(math.min(Fit.Wide(260), Surface.Area(hub).X / Surface.Factor(hub) - 12), math.huge))
         limit.Parent = label
         Surface.Scale(hub, scope, label)
         label.Visible = false
