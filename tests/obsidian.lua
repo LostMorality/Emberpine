@@ -1836,3 +1836,145 @@ test("a control removed from an open dialog goes away", function(fake, Emberpine
     end
     check(object == nil or object:IsA("GuiObject"), "still shown")
 end)
+
+for _, deferred in { false, true } do
+    local kind = deferred and " with deferred events" or ""
+
+    test("an old script saves what Pause Everything turned off" .. kind, function(fake, Emberpine)
+        fake.Deferred = deferred
+        local calls = {}
+        local function make()
+            local library, saves = Emberpine.Obsidian()
+            local box = library:CreateWindow({ Title = "Old" }):AddTab("Main"):AddLeftGroupbox("Box")
+            for _, name in { "Farm", "Other", "Off" } do
+                box:AddToggle(name, {
+                    Default = name == "Other",
+                    Text = name,
+                    Callback = function(on)
+                        table.insert(calls, name .. tostring(on))
+                    end,
+                })
+            end
+            box:AddToggle("Keyed", { Text = "Keyed" }):AddKeyPicker("KeyedKey", { Default = "K", SyncToggleState = true })
+            saves:SetLibrary(library)
+            saves:SetFolder("OldFolder")
+            fake.Step(1)
+            return library, saves, library.Toggles, box
+        end
+        local function read()
+            local seen = {}
+            for _, object in fake.Env.game:GetService("HttpService"):JSONDecode(fake.Files["OldFolder/settings/Main.json"]).objects do
+                seen[object.idx] = if object.type == "KeyPicker" then object.toggled else object.value
+            end
+            return seen
+        end
+        local library, saves, toggles, box = make()
+        toggles.Farm:SetValue(true)
+        toggles.Keyed:SetValue(true)
+        fake.Step(1)
+        library.Hub:Pause(true)
+        fake.Step(1)
+        check(not toggles.Farm.Value and not toggles.Other.Value and not toggles.Keyed.Value, "all off while paused")
+        check(saves:Save("Main"), "saves while paused")
+        local seen = read()
+        check(seen.Farm == true and seen.Other == true and seen.Keyed == true and seen.KeyedKey == true, "saved as on")
+        check(seen.Off == false, "an off switch is saved as off")
+
+        toggles.Farm:SetValue(false)
+        saves:Save("Main")
+        check(read().Farm == false, "turned off on purpose while paused is saved as off")
+        library.Hub:Pause(false)
+        fake.Step(1)
+        check(not toggles.Farm.Value and toggles.Other.Value and toggles.Keyed.Value, "the right ones are back")
+
+        toggles.Farm:SetValue(true)
+        saves:Save("Main")
+        toggles.Farm:SetValue(false)
+        toggles.Keyed:SetValue(false)
+        library.Hub:Pause(true)
+        fake.Step(1)
+        table.clear(calls)
+        check(saves:Load("Main"), "loads while paused")
+        fake.Step(1)
+        check(not toggles.Farm.Value and not toggles.Keyed.Value and not table.find(calls, "Farmtrue"), "loading starts nothing")
+        saves:Save("Main")
+        check(read().Farm == true and read().Keyed == true, "the loaded setup is saved again")
+        local late = box:AddToggle("Late", { Default = true, Text = "Late" })
+        fake.Step(1)
+        check(late.Value == false, "a new switch waits too")
+        library.Hub:Pause(false)
+        fake.Step(1)
+        check(toggles.Farm.Value and toggles.Keyed.Value and late.Value, "the loaded setup starts after the pause")
+        check(table.find(calls, "Farmtrue") ~= nil, "and tells the script")
+
+        library.Hub:Pause(true)
+        fake.Step(1)
+        library:OnUnload(function()
+            saves:Save("Main")
+        end)
+        library.Hub:Unload()
+        fake.Step(1)
+        check(read().Farm == true and read().Other == true and read().Keyed == true, "saving on unload while paused keeps them")
+        library, saves, toggles = make()
+        saves:Load("Main")
+        fake.Step(1)
+        check(toggles.Farm.Value and toggles.Keyed.Value and toggles.Keyed.Item.Rest == nil, "a new run has them on")
+        library.Hub:Unload()
+        fake.Step(1)
+        check(#fake.Errors == 0, "no errors: " .. tostring(fake.Errors[1]))
+    end)
+end
+
+test("Pause Everything and saving, the rare cases", function(fake, Emberpine)
+    local library, saves = Emberpine.Obsidian()
+    local first = library:CreateWindow({ Title = "One" }):AddTab("Main"):AddLeftGroupbox("Box")
+    local one = library.Hub
+    first:AddToggle("A", { Text = "A" })
+    first:AddToggle("Owner", { Text = "Owner" }):AddKeyPicker("OwnerKey", { Default = "K", SyncToggleState = true })
+    library:CreateWindow({ Title = "Two" }):AddTab("Main"):AddLeftGroupbox("Box"):AddToggle("B", { Text = "B" })
+    local two = library.Hub
+    saves:SetLibrary(library)
+    saves:SetFolder("Rare")
+    saves:SetIgnoreIndexes({ "Owner" })
+    fake.Step(1)
+    local toggles = library.Toggles
+    local function read()
+        local seen = {}
+        for _, object in fake.Env.game:GetService("HttpService"):JSONDecode(fake.Files["Rare/settings/Main.json"]).objects do
+            seen[object.idx] = if object.type == "KeyPicker" then object.toggled else object.value
+        end
+        return seen
+    end
+    toggles.A:SetValue(true)
+    toggles.Owner:SetValue(true)
+    toggles.B:SetValue(true)
+    saves:Save("Main")
+    toggles.A:SetValue(false)
+    toggles.Owner:SetValue(false)
+    toggles.B:SetValue(false)
+    two:Pause(true)
+    fake.Step(1)
+    saves:Load("Main")
+    fake.Step(1)
+    check(toggles.A.Value == true, "a pause in one window leaves the other alone")
+    check(toggles.B.Value == false and toggles.B.Item.Rest == true, "the paused one waits")
+    two:Pause(false)
+    fake.Step(1)
+    check(toggles.B.Value == true, "and starts after")
+
+    toggles.Owner:SetValue(false)
+    one:Pause(true)
+    fake.Step(1)
+    saves:Load("Main")
+    fake.Step(1)
+    check(toggles.Owner.Value == false, "a linked key starts nothing while paused")
+    saves:Save("Main")
+    check(read().OwnerKey == true, "and is saved as on")
+    toggles.A.Value = false
+    saves:Save("Main")
+    check(read().A == false, "a value written straight in while paused counts")
+    one:Pause(false)
+    fake.Step(1)
+    check(toggles.Owner.Value == true and toggles.A.Value == false, "the linked switch is back, the other stays off")
+    check(#fake.Errors == 0, "no errors: " .. tostring(fake.Errors[1]))
+end)

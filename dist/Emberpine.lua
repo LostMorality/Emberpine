@@ -6595,7 +6595,7 @@ Modules.main = function()
     local Level = use("level")
 
     local Emberpine = {
-        Version = "1.4.0",
+        Version = "1.4.1",
         License = "Emberpine, Copyright (c) 2026 Pops, MIT License. "
             .. "Icons: Lucide (ISC License, Copyright (c) Lucide Icons and Contributors; parts from Feather, MIT License, Copyright (c) Cole Bemis). "
             .. "Icon ids: Fluent (MIT License, Copyright (c) 2023 dawid). "
@@ -7057,6 +7057,12 @@ Modules.obsidian = function()
 
     local Element = {}
 
+    function Element:Forget()
+        if self.Type == "Toggle" and self.Item and self.Item.Rest and not self.Hub.Pausing then
+            self.Item.Rest = nil
+        end
+    end
+
     function Element:Seen()
         if not self.Wants then
             return false
@@ -7257,6 +7263,7 @@ Modules.obsidian = function()
 
     function sets.Toggle(self, value)
         self.Now = value and true or false
+        self:Forget()
         for _, addon in self.Addons do
             if addon.SyncToggleState then
                 addon.Toggled = self.Now
@@ -8145,6 +8152,7 @@ Modules.obsidian = function()
                 if self.Type == "ColorPicker" and typeof(value) == "Color3" then
                     self:SetHSVFromRGB(value)
                 end
+                self:Forget()
                 self:Draw()
             elseif key == "Disabled" then
                 self:SetDisabled(value)
@@ -8312,7 +8320,11 @@ Modules.obsidian = function()
         element.Default = element.Now
         options.Default = element.Now
         options.Listed = info.Listed ~= false and not self.Loose
-        element:Begin(self.Section:Toggle(options))
+        local item = self.Section:Toggle(options)
+        if item.Rest then
+            element.Now = false
+        end
+        element:Begin(item)
         return element:Shelve(self.Library.Toggles)
     end
 
@@ -10822,9 +10834,13 @@ Modules.obsidian = function()
         return ok and made or nil
     end
 
+    local function kept(element)
+        return element.Value or element.Item ~= nil and element.Item.Rest == true
+    end
+
     local writers = {
         Toggle = function(element)
-            return { value = element.Value }
+            return { value = kept(element) }
         end,
         Slider = function(element)
             return { value = tostring(element.Value) }
@@ -10846,7 +10862,11 @@ Modules.obsidian = function()
             return { text = tostring(element.Value) }
         end,
         KeyPicker = function(element)
-            return { key = element.Value, mode = element.Mode, modifiers = element.Modifiers, toggled = element.Toggled }
+            local on = element.Toggled
+            if element.SyncToggleState and element.Mode == "Toggle" then
+                on = kept(element.Owner)
+            end
+            return { key = element.Value, mode = element.Mode, modifiers = element.Modifiers, toggled = on }
         end,
         ColorPicker = function(element)
             return { transparency = element.Transparency, value = element.Value:ToHex() }
@@ -11054,6 +11074,16 @@ Modules.obsidian = function()
             end
         end
 
+        local function rests(element)
+            local item = element.Item
+            if element.Value or not item or not element.Hub.Paused or not item:Pausable() then
+                return false
+            end
+            item.Rest = true
+            item:Refresh()
+            return true
+        end
+
         local function loadOne(data)
             local library = Save.Library
             if data.type == "Groupbox" then
@@ -11068,9 +11098,19 @@ Modules.obsidian = function()
             if not element or element.Type ~= data.type then
                 return
             end
+            local paused = element.Hub.Paused
+            if data.type == "Toggle" and data.value and rests(element) then
+                return
+            end
             if data.type == "KeyPicker" then
                 element:SetValue({ data.key, data.mode, data.modifiers })
-                if element.Mode == "Toggle" and data.toggled ~= nil then
+                if element.Mode == "Toggle" and paused and element.SyncToggleState then
+                    if data.toggled == true then
+                        rests(element.Owner)
+                    elseif data.toggled == false and element.Owner.Item.Rest then
+                        element.Owner:SetValue(false)
+                    end
+                elseif element.Mode == "Toggle" and data.toggled ~= nil then
                     element.Toggled = data.toggled == true
                     element:Update()
                 end
@@ -11661,7 +11701,7 @@ Modules.report = function()
 
     function Report.Text(hub)
         local lines = {
-            "Emberpine 1.4.0",
+            "Emberpine 1.4.1",
             "Script: " .. Report.Clean(hub.Title),
             "Executor: " .. say(function()
                 return (identifyexecutor or getexecutorname)()
