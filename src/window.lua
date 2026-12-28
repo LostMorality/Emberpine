@@ -168,7 +168,7 @@ function Window:Draw()
     self.Frame = frame
     scope:Make("UIStroke", { ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Paint = { Color = "line" } }, frame)
     Surface.Scale(hub, scope, frame)
-    scope:Make("TextButton", { BackgroundTransparency = 1, Modal = true, Size = UDim2.fromOffset(1, 1) }, frame)
+    scope:Make("TextButton", { BackgroundTransparency = 1, Modal = true, Size = UDim2.new(1, 0, 0, 1) }, frame)
 
     self.Head = scope:Make("Frame", { Active = true, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, Fit.Row(52)) }, frame)
     scope:Make("Frame", {
@@ -242,7 +242,7 @@ function Window:Draw()
         return "Your saved setup. Click to change it."
     end)
     scope:Connect(self.Chip.Activated, function()
-        if hub.SettingsTab then
+        if os.clock() - (self.Slid or -1) > 0.2 and hub.SettingsTab then
             self:Select(hub.SettingsTab)
         end
     end)
@@ -347,6 +347,17 @@ function Window:Draw()
     self:Grow()
 end
 
+function Window:Hold(x, y, width, height)
+    local hub = self.Hub
+    if not hub.Look.OffScreen then
+        return Surface.Clamp(hub, x, y, width, height)
+    end
+    local area, factor = Surface.Area(hub), Surface.Factor(hub)
+    local side = math.min(width, (Fit.Wide(150) + 60) * factor)
+    local low = math.min(height, Fit.Row(52) * factor)
+    return math.clamp(x, side - width, math.max(side - width, area.X - side)), math.clamp(y, 6, math.max(6, area.Y - low))
+end
+
 function Window:Handles(scope)
     if Screen.Phone then
         return
@@ -364,20 +375,30 @@ function Window:Handles(scope)
         local at, size = frame.Position, frame.Size
         hub:SetLook("Place", { X = at.X.Offset, Y = at.Y.Offset, W = size.X.Offset, H = size.Y.Offset })
     end
-    Pointer.Drag(scope, self.Head, {
-        Start = function(input)
-            from, start, moved = input.Position, frame.Position, false
-            self.Dragging = true
-        end,
-        Move = function(input)
-            moved = true
-            local gap = input.Position - from
-            local size = frame.AbsoluteSize
-            local x, y = Surface.Clamp(hub, start.X.Offset + gap.X, start.Y.Offset + gap.Y, size.X, size.Y)
-            frame.Position = UDim2.fromOffset(x, y)
-        end,
-        Stop = keep,
-    })
+    for object, slack in { [self.Head] = 0, [self.Chip] = 6 } do
+        Pointer.Drag(scope, object, {
+            Start = function(input)
+                from, start, moved = input.Position, frame.Position, false
+                self.Dragging = true
+            end,
+            Move = function(input)
+                local gap = input.Position - from
+                if not moved and gap.Magnitude < slack then
+                    return
+                end
+                moved = true
+                self.Slid = slack > 0 and math.huge or nil
+                hub.Tip.Hide()
+                local size = frame.AbsoluteSize
+                local x, y = self:Hold(start.X.Offset + gap.X, start.Y.Offset + gap.Y, size.X, size.Y)
+                frame.Position = UDim2.fromOffset(x, y)
+            end,
+            Stop = function()
+                self.Slid = moved and slack > 0 and os.clock() or nil
+                keep()
+            end,
+        })
+    end
     local grip = scope:Make("TextButton", {
         AnchorPoint = Vector2.new(1, 1),
         BackgroundTransparency = 1,
@@ -406,8 +427,12 @@ function Window:Handles(scope)
             local spot = frame.Position
             local area = Surface.Area(hub)
             local factor = Surface.Factor(hub)
-            local w = math.clamp(wide.X.Offset + gap.X, least.X, math.max(least.X, (area.X - spot.X.Offset - 6) / factor))
-            local h = math.clamp(wide.Y.Offset + gap.Y, least.Y, math.max(least.Y, (area.Y - spot.Y.Offset - 6) / factor))
+            local right, low = area.X - spot.X.Offset - 6, area.Y - spot.Y.Offset - 6
+            if hub.Look.OffScreen then
+                right, low = area.X - 24, area.Y - 24
+            end
+            local w = math.clamp(wide.X.Offset + gap.X, least.X, math.max(least.X, right / factor))
+            local h = math.clamp(wide.Y.Offset + gap.Y, least.Y, math.max(least.Y, low / factor))
             frame.Size = UDim2.fromOffset(math.round(w), math.round(h))
             self:Arrange()
         end,
@@ -435,7 +460,7 @@ function Window:Fit()
             self.Slip = self.Slip or Menus.Slip(hub, x, y, width * factor, height * factor)
             x, y = x + self.Slip, y + self.Slip
         end
-        x, y = Surface.Clamp(hub, x, y, width * factor, height * factor)
+        x, y = self:Hold(x, y, width * factor, height * factor)
         frame.Position, frame.Size = UDim2.fromOffset(math.round(x), math.round(y)), UDim2.fromOffset(width, height)
     end
     self:Arrange()

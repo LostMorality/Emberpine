@@ -727,3 +727,83 @@ test("a code without a script name says what it is", function(fake, Emberpine)
     check(note ~= nil, "a plain message")
     check(hub:Get("Farm") == false, "nothing changed")
 end)
+
+test("the menu can hang off the screen", function(fake, Emberpine)
+    local hub = Emberpine.new("Edge")
+    hub:Tab("Main"):Section("Box"):Toggle("Farm")
+    hub:Ready()
+    fake.Step(1)
+    local window = hub.Window
+    local frame, area = window.Frame, hub.Gui.AbsoluteSize
+    local function spot()
+        local at, size = frame.Position, frame.AbsoluteSize
+        return at.X.Offset, at.Y.Offset, size.X, size.Y
+    end
+    local function pull(object, x, y)
+        local drag = fake.Hold(object, 600, 300)
+        drag.Move(600 + x, 300 + y)
+        drag.Up()
+        return spot()
+    end
+    local function inside(note)
+        local x, y, w, h = spot()
+        check(x >= 6 and y >= 6 and x + w <= area.X and y + h <= area.Y, note .. ": " .. x .. ", " .. y)
+    end
+    check(hub.Items["Emberpine.OffScreen"].Value == false, "off at first")
+    pull(window.Head, -5000, 0)
+    inside("off, left")
+    pull(window.Head, 5000, 5000)
+    inside("off, corner")
+
+    hub:Set("Emberpine.OffScreen", true)
+    fake.Step(0.3)
+    local x, y, w, h = pull(window.Head, 5000, 5000)
+    check(x + w > area.X and area.X - x >= 200, "right leaves " .. area.X - x)
+    check(y + h > area.Y and area.Y - y >= 50, "bottom leaves " .. area.Y - y)
+    local size = frame.Size
+    hub:Signal("look")
+    fake.Step(0.1)
+    check(frame.Size.X.Scale == 0 and frame.Size.Y.Scale == 0, "no scale in the size")
+    check(
+        frame.Position.X.Offset == math.round(x) and frame.Size.X.Offset == size.X.Offset and frame.Size.Y.Offset == size.Y.Offset,
+        "it stays there"
+    )
+    x, y, w = pull(window.Head, -9000, -9000)
+    check(x < 0 and x + w >= 200, "left leaves " .. x + w)
+    check(y >= 6, "the title bar never leaves at the top: " .. y)
+
+    local tab = window.Tab
+    local before = x
+    window.Chip.MouseEnter:Fire()
+    fake.Step(0.5)
+    check(hub.Tip.Scope ~= nil, "the config text has a tooltip")
+    x = pull(window.Chip, 300, 40)
+    check(hub.Tip.Scope == nil, "a drag leaves no tooltip behind")
+    fake.Click(window.Chip)
+    check(math.abs(x - before - 300) <= 1, "the config text drags too: " .. x - before)
+    check(window.Tab == tab, "a drag is not a click")
+    fake.Step(0.5)
+    local drag = fake.Hold(window.Chip, 600, 300)
+    drag.Move(640, 300)
+    fake.Step(1)
+    fake.Click(window.Chip)
+    check(window.Tab == tab, "not when the click comes before the drag ends")
+    drag.Up()
+    fake.Step(0.5)
+    fake.Click(window.Chip)
+    fake.Step(0.1)
+    check(window.Tab == Emberpine.Test("guard").Raw(hub.SettingsTab), "a click still opens Settings")
+    pull(window.Head, -9000, 0)
+    fake.Step(2)
+
+    hub = Emberpine.new("Edge")
+    hub:Tab("Main"):Section("Box"):Toggle("Farm")
+    hub:Ready()
+    fake.Step(1)
+    window, frame = hub.Window, hub.Window.Frame
+    check(hub.Look.OffScreen and frame.Position.X.Offset < 0, "kept for next time")
+    hub:Set("Emberpine.OffScreen", false)
+    fake.Step(0.3)
+    inside("switched off")
+    hub:Unload()
+end)

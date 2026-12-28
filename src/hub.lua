@@ -102,7 +102,7 @@ local function look(saved)
     if type(saved.Pins) == "table" then
         picked.Pins = Config.Entries(saved.Pins, "boolean")
     end
-    for _, name in { "List", "Tips", "Messages", "Motion" } do
+    for _, name in { "List", "Tips", "Messages", "Motion", "OffScreen" } do
         if type(saved[name]) == "boolean" then
             picked[name] = saved[name]
         end
@@ -194,6 +194,7 @@ function Hub.new(options, plain)
         Tips = saved.Tips ~= false,
         Messages = saved.Messages ~= false,
         Motion = if saved.Motion ~= nil then saved.Motion else not Fit.Still(),
+        OffScreen = saved.OffScreen == true,
         Place = saved.Place,
         Dock = saved.Dock,
         Pause = saved.Pause,

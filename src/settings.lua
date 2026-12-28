@@ -1,4 +1,5 @@
 local Env = use("env")
+local Screen = use("screen")
 local Fit = use("fit")
 local Theme = use("theme")
 local Util = use("util")
@@ -384,6 +385,16 @@ function Settings.Build(hub)
         :On(function(on)
             hub:SetLook("Motion", on)
         end)
+    local loose = style:Toggle("Drag Off Screen", {
+        Default = look.OffScreen,
+        Id = "Emberpine.OffScreen",
+        Save = false,
+        Tip = "Lets the menu hang off the sides and the bottom.",
+    })
+    loose:On(function(on)
+        hub:SetLook("OffScreen", on)
+    end)
+    loose:Show(not Screen.Phone)
 
     local menu = tab:Section("Menu", "Right")
     local key = menu:Key("Open Menu", {
@@ -464,7 +475,8 @@ function Settings.Build(hub)
     end
 
     hub:Listen("look", hub.Scope, function()
-        for _, name in { "Theme", "Accent", "Visibility", "Size", "Text", "Motion", "Key", "List", "Messages", "Tips" } do
+        loose:Show(not Screen.Phone)
+        for _, name in { "Theme", "Accent", "Visibility", "Size", "Text", "Motion", "Key", "List", "Messages", "Tips", "OffScreen" } do
             local item, value = hub.Items["Emberpine." .. name], hub.Look[name]
             if name == "Accent" then
                 value = accent(hub.Look)

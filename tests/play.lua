@@ -380,7 +380,12 @@ for seed = FROM, TO do
                 say(n == #hub:Active(), ("bar shows %d of %d"):format(n, #hub:Active()))
                 if not drag then
                     local p, s, f = window.Frame.Position, window.Frame.AbsoluteSize, fake.Size
-                    if not Screen.Phone then
+                    if hub.Look.OffScreen and not Screen.Phone then
+                        say(
+                            p.X.Offset + s.X >= 90 and f.X - p.X.Offset >= 90 and p.Y.Offset >= 5 and f.Y - p.Y.Offset >= 20,
+                            ("window out of reach %s,%s %sx%s"):format(p.X.Offset, p.Y.Offset, s.X, s.Y)
+                        )
+                    elseif not Screen.Phone then
                         say(
                             p.X.Offset >= 5
                                 and p.Y.Offset >= 5
