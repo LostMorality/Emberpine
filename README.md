@@ -480,8 +480,8 @@ Not carried over: videos, pop-out boxes, watermarks, and Obsidian's own theme co
 The one line above always loads the newest Emberpine. If other people use your script, load one fixed version instead. It never changes, and this also keeps a copy so it still starts when GitHub is down.
 
 ```lua
-local file = "Emberpine-1.4.1.lua"
-local link = "https://raw.githubusercontent.com/LostMorality/Emberpine/v1.4.1/dist/Emberpine.lua"
+local file = "Emberpine-1.4.2.lua"
+local link = "https://raw.githubusercontent.com/LostMorality/Emberpine/v1.4.2/dist/Emberpine.lua"
 local ending = 'return use%("main"%)%s*$'
 
 local ok, code = pcall(function()
@@ -499,7 +499,7 @@ local Emberpine = loadstring(code)()
 local Hub = Emberpine.new("My Script")
 ```
 
-To update, change `1.4.1` in both lines and try your script once. Calls that work today keep working: every example from older versions is tested again before a new one goes up.
+To update, change `1.4.2` in both lines and try your script once. Calls that work today keep working: every example from older versions is tested again before a new one goes up.
 
 ## If something goes wrong
 

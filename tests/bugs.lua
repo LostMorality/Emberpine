@@ -1705,6 +1705,23 @@ do
         check(hub.Open == true, "the menu does not flip while chatting")
     end)
 
+    test("the game chat says typing after typing ended", function(fake, Emberpine)
+        local hub, _, go = ready(fake, Emberpine, { Title = "Bugs", OpenKey = "M" })
+        go()
+        local chat, box = fake.Env.Instance.new("ScreenGui"), fake.Env.Instance.new("TextBox")
+        chat.Name = "ExperienceChat"
+        box.Parent = chat
+        chat.Parent = fake.Services.CoreGui
+        fake.Services.TextChatService.ChatInputBarConfiguration.IsFocused = true
+        fake.Press("M")
+        check(hub.Open == false, "the key still closes the menu")
+        fake.Press("M")
+        check(hub.Open == true, "the key still opens the menu")
+        fake.State[box].Focused = true
+        fake.Press("M")
+        check(hub.Open == true, "the menu does not flip while really typing")
+    end)
+
     test("the gui size comes a frame later", function(fake, Emberpine)
         local hub, _, go = ready(fake, Emberpine)
         go()

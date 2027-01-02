@@ -3856,7 +3856,22 @@ Modules.env = function()
             chat = chat or service("TextChatService"):FindFirstChildOfClass("ChatInputBarConfiguration")
             return chat.IsFocused
         end)
-        return ok and focused == true
+        if not ok or focused ~= true then
+            return false
+        end
+        local seen, typing = pcall(function()
+            local found
+            for _, box in service("CoreGui"):FindFirstChild("ExperienceChat"):GetDescendants() do
+                if box:IsA("TextBox") then
+                    found = true
+                    if box:IsFocused() then
+                        return true
+                    end
+                end
+            end
+            return not found
+        end)
+        return not seen or typing
     end
 
     function Env.Folder(path)
@@ -6595,7 +6610,7 @@ Modules.main = function()
     local Level = use("level")
 
     local Emberpine = {
-        Version = "1.4.1",
+        Version = "1.4.2",
         License = "Emberpine, Copyright (c) 2026 Pops, MIT License. "
             .. "Icons: Lucide (ISC License, Copyright (c) Lucide Icons and Contributors; parts from Feather, MIT License, Copyright (c) Cole Bemis). "
             .. "Icon ids: Fluent (MIT License, Copyright (c) 2023 dawid). "
@@ -11701,7 +11716,7 @@ Modules.report = function()
 
     function Report.Text(hub)
         local lines = {
-            "Emberpine 1.4.1",
+            "Emberpine 1.4.2",
             "Script: " .. Report.Clean(hub.Title),
             "Executor: " .. say(function()
                 return (identifyexecutor or getexecutorname)()

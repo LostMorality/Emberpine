@@ -95,7 +95,22 @@ function Env.Chatting()
         chat = chat or service("TextChatService"):FindFirstChildOfClass("ChatInputBarConfiguration")
         return chat.IsFocused
     end)
-    return ok and focused == true
+    if not ok or focused ~= true then
+        return false
+    end
+    local seen, typing = pcall(function()
+        local found
+        for _, box in service("CoreGui"):FindFirstChild("ExperienceChat"):GetDescendants() do
+            if box:IsA("TextBox") then
+                found = true
+                if box:IsFocused() then
+                    return true
+                end
+            end
+        end
+        return not found
+    end)
+    return not seen or typing
 end
 
 function Env.Folder(path)
